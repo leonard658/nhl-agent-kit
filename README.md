@@ -1,0 +1,677 @@
+# nhl-agent-kit
+
+One git repo that holds every skill, custom agent, hook and setting for every coding agent I use (Claude Code, Codex, Antigravity, and whatever comes next), kept the same on every machine.
+
+A small Python tool, `ak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
+
+> **Status:** design stage. This README describes the intended system. See [Roadmap](#roadmap) for build order.
+
+---
+
+## Contents
+
+- [Why](#why)
+- [New machine setup](#new-machine-setup)
+- [How it works](#how-it-works)
+- [Repo layout](#repo-layout)
+- [Agents](#agents)
+- [Skills](#skills)
+- [Keeping context lean](#keeping-context-lean)
+- [Roles (custom agents)](#roles-custom-agents)
+- [Hooks](#hooks)
+- [Commands and permissions](#commands-and-permissions)
+- [Built-in skills](#built-in-skills)
+- [Downloaded skills](#downloaded-skills)
+- [Deprecated skills](#deprecated-skills)
+- [Project scope](#project-scope)
+- [Global instructions](#global-instructions)
+- [MCP servers and plugins](#mcp-servers-and-plugins)
+- [Interface](#interface)
+- [CLI reference](#cli-reference)
+- [Testing skills](#testing-skills)
+- [Backups and undo](#backups-and-undo)
+- [CI](#ci)
+- [Gotchas](#gotchas)
+- [Roadmap](#roadmap)
+- [Prior art](#prior-art)
+
+---
+
+## Why
+
+- **One source of truth.** Every skill lives here once. Agents get symlinks, never copies.
+- **New agents are cheap.** Adding one is a config entry, not code. Agents come and go (Gemini CLI is already deprecated).
+- **Lean context.** Only a small active set loads into each agent. Everything else stays in a library the agent can browse on demand.
+- **Everything in one place.** My skills, downloaded skills, custom agents, hooks, and the policy for each agent's built-in skills.
+- **Same setup everywhere.** A fresh machine needs a clone and one command.
+- **Rules in code, not prose.** Following the Inverse Pyramid of Trust: anything that can be enforced by a hook, a tool limit or a test is, rather than written as an instruction.
+
+---
+
+## New machine setup
+
+Install any one agent, clone this repo, then paste this prompt into the agent:
+
+```text
+Set up nhl-agent-kit on this machine.
+
+1. Install the ak CLI from this repo with pipx: `pipx install -e ~/nhl-agent-kit`.
+   If pipx is missing, install it first.
+2. Run `ak sync` and show me the plan before applying it.
+3. Run `ak doctor` and report every check that fails, with the fix for each.
+4. List any MCP servers that still need a sign-in on this machine and walk me
+   through signing in to each one, one at a time.
+5. If I use tmux, add this binding to ~/.tmux.conf so the ak TUI opens as a popup:
+   bind a display-popup -E -w 80% -h 80% "ak"
+6. Finish with a summary: agents found, skills linked per agent, anything left to do.
+
+Do not edit anything inside ~/nhl-agent-kit itself. Ask before changing any file
+outside the agents' own config folders.
+```
+
+---
+
+## How it works
+
+```
+upstream repos ──ak update (diff + audit)──▶ vendor/
+                                               │
+   core/  agents/  roles/  hooks/  vendor/  config files
+                       │
+                 ak sync / apply
+       (symlinks + settings merge + generated files)
+          │                │                 │
+     Claude Code         Codex          Antigravity
+          │
+   mid-session: help skill ─▶ ak list / ak show ─▶ any library skill
+```
+
+Skills flow one way. Downloads come into `vendor/` through a reviewed update. Then everything flows from the repo into each agent through `ak`. Mid-session, an agent can read any library skill through the `help` skill without anything being linked.
+
+---
+
+## Repo layout
+
+```
+~/nhl-agent-kit/
+├── core/                 # my skills, agent-neutral, any agent can use them
+│   ├── help/SKILL.md     # the catalog skill, always on
+│   ├── kit/SKILL.md      # /kit bridge to ak
+│   └── fix-root-cause/   # + tests.yaml per skill
+├── agents/
+│   ├── claude/           # my Claude-only skills
+│   ├── codex/
+│   └── antigravity/
+├── roles/                # custom agents (subagents), one .md each
+├── hooks/                # hook scripts + hooks.yaml
+├── permissions/          # per-agent snippets, merged as-is
+├── vendor/               # downloaded skills, committed, never edited
+│   └── <owner>/<skill>/
+├── patches/              # small local tweaks to vendor skills
+├── deprecated/           # retired skills, never linked
+├── profiles/             # named active sets for the main session
+├── instructions/
+│   └── global.md         # shared global instructions for every agent
+├── targets.toml          # where each agent looks; tool/model name maps
+├── builtins.toml         # policy for each agent's built-in skills
+├── skills.lock           # source, commit, content hash per vendor skill
+├── mcp.yaml              # MCP servers (later)
+├── plugins.toml          # plugin declarations (later)
+├── state/<hostname>.json # each machine's last synced state
+├── README.md             # this file: the full design
+├── AGENTS.md             # rules for agents working ON this repo
+├── CLAUDE.md             # one line: @AGENTS.md
+└── ak/                   # the CLI + TUI (Python package)
+```
+
+**Every folder has its own `README.md`** saying what the folder is for, what goes in it, its conventions, how `ak` uses it, and what not to do. Read a folder's README before changing anything in it, and update the README when a convention changes. The root `AGENTS.md` tells agents working on this repo to do exactly that.
+
+`ak` never treats these READMEs as content: it links only skill folders that contain a `SKILL.md`, reads roles only from `.md` files whose frontmatter has `name` and `description`, reads hooks only from `hooks.yaml`, and reads profiles only from `.txt` files.
+
+| Path | Owner | Edited by | Notes |
+| --- | --- | --- | --- |
+| `core/` | me | me | Must not assume a specific agent |
+| `agents/<name>/` | me | me | Prefix names (e.g. `cc-`) to avoid collisions |
+| `roles/` | me | me | One Markdown file per custom agent |
+| `hooks/` | me | me | Scripts + `hooks.yaml` |
+| `vendor/` | third party | `ak update` only | Fork into `core/` to change much |
+| `patches/` | me | me | Reapplied after each update |
+| `deprecated/` | me | `ak deprecate` / `ak restore` | Never linked |
+| `profiles/` | me | me or `ak profile` | One skill name per line |
+| Per-machine state | me | `ak` | `~/.config/ak/enabled`, not committed |
+
+---
+
+## Agents
+
+Agents are data, not code. `targets.toml` lists where each agent reads things and how neutral names map to each agent's own.
+
+```toml
+[claude]
+skills   = "~/.claude/skills"
+agents   = "~/.claude/agents"
+settings = "~/.claude/settings.json"
+tools    = { read = "Read", grep = "Grep", glob = "Glob", shell = "Bash", edit = "Edit" }
+models   = { fast = "...", strong = "..." }
+
+[codex]
+skills   = "~/.agents/skills"
+agents   = "~/.codex/agents"
+settings = "~/.codex/config.toml"
+
+[antigravity]
+skills   = "~/.gemini/config/skills"
+agents   = "~/.gemini/config/agents"
+hooks    = "~/.gemini/config/hooks.json"
+mcp      = "~/.gemini/config/mcp_config.json"
+```
+
+| Agent | User skills | Custom agents | Hooks | Instructions |
+| --- | --- | --- | --- | --- |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/*.md` | `settings.json` | `CLAUDE.md` |
+| Codex | `~/.agents/skills/` (older: `~/.codex/skills/`) | `~/.codex/agents/*.toml` | `hooks.json` or `[hooks]` in `config.toml` | `AGENTS.md` |
+| Antigravity | `~/.gemini/config/skills/` (CLI: `~/.gemini/antigravity-cli/skills/`) | `~/.gemini/config/agents/*.md` | `~/.gemini/config/hooks.json` | to confirm |
+
+**Adding an agent:** find its folders in its docs, add a section to `targets.toml`, create `agents/<name>/` only if it needs skills of its own, add a `[<name>]` section to `builtins.toml` if it has built-ins worth controlling, then run `ak sync`.
+
+**Removing an agent:** `ak deprecate --agent <name>` moves `agents/<name>/` into `deprecated/` and drops the agent from `targets.toml`. `ak sync --prune` removes the links `ak` created for it and nothing else.
+
+---
+
+## Skills
+
+All three agents read the same `SKILL.md` format (the Agent Skills open standard), so one skill works everywhere without adapters.
+
+**Linking.** Each active skill is a symlink from an agent's folder to the one real copy in this repo. `~/.claude/skills/fix-root-cause` holds no content. It points at `~/nhl-agent-kit/core/fix-root-cause`.
+
+- One real copy: edit it here and every agent sees the change.
+- `git pull` updates every agent at once.
+- Enable = create a link. Disable = delete it. Deleting a link never touches the repo.
+- If an agent edits a skill, the change lands in the repo and shows in `git diff`.
+
+**Rules:**
+
+- Link each skill folder, never a whole skills directory, so agents keep their own installs next to ours.
+- `ak` only removes links that point into this repo.
+- `--copy` mode copies instead of linking, for Windows without Developer Mode or tools that won't follow symlinks.
+
+**Writing skills:**
+
+- Core skills must not assume a specific agent.
+- Scripts inside skills use relative paths and plain bash or Python.
+- Skill names are unique across every folder. Prefix agent-only skills (`cc-`, `cx-`).
+- Front-load the description with what the skill does and when to use it. Agents decide by description.
+
+---
+
+## Keeping context lean
+
+Every linked skill costs context: agents load each one's name and description at session start (roughly 50–100 tokens each), and Codex shortens descriptions once the list passes about 2% of its context window. So only a small set is linked.
+
+| Tier | What's in it | Loaded at start | How it triggers |
+| --- | --- | --- | --- |
+| Always-on | 5–10 skills used constantly, plus `help` and `kit` | Name + description | Automatically, by description |
+| Library | Everything else | Nothing | Agent runs `help`, then `ak show` |
+| Built-in | Each agent's bundled skills | Per `builtins.toml` | Per agent settings |
+
+### The `help` skill
+
+`core/help/SKILL.md` is always on. Its description names the subject areas the library covers (deploys, migrations, scraping, PDFs, writing, …) so the agent knows when to call it. It tells the agent to:
+
+1. Run `ak list --library` to get every library skill's name and description.
+2. Run `ak show <skill>` to print the one that fits.
+3. Follow it in the current session. Nothing is linked, so no restart.
+
+Library skills never fire on their own. That's the trade-off: the agent picks mid-task, when it knows what it needs.
+
+### Profiles
+
+A profile is a named active set for the **main** session (`profiles/web.txt`, `profiles/data.txt`). `ak profile web` switches to it. Where an agent supports per-session config (Codex's `--profile`), `ak run codex --profile web` applies it to that session only. Otherwise it switches the global set. Profiles are optional; `help` plus roles cover most needs.
+
+---
+
+## Roles (custom agents)
+
+Specialized agents live in one place, `roles/`, as real custom agents. No skill exists only to start a subagent.
+
+| | Skill | Role |
+| --- | --- | --- |
+| Answers | *How* to do something | *Who* does it, with *what access* |
+| Runs in | The current agent's session | A separate agent with its own context |
+| Tool limits | None of its own | Enforced by the agent app |
+| Context cost | Its instructions join the main session | Main session sees only the returned result |
+| Model | Same as the main session | Can differ |
+
+**Rule:** if it needs enforced tool limits, its own context or a different model, it's a role. Otherwise it's a skill. A role lists the skills it uses, so content is never duplicated.
+
+```markdown
+---
+name: reviewer
+description: Reviews diffs for bugs and risky changes. Use before committing. Give it the diff range and what the change is meant to do.
+tools: [read, grep, glob]
+model: strong
+skills: [fix-root-cause, test-behavior]
+agents: [claude, codex]        # optional; default = every agent
+---
+You are a strict code reviewer. Never edit files.
+Return at most 10 issues ranked by severity, each with file:line and a suggested fix.
+```
+
+**Delivery.** Claude Code and Antigravity read custom agents as Markdown with YAML frontmatter, so `ak` links the file. Codex reads one TOML file per agent, so `ak` generates it: frontmatter becomes keys and the body becomes the instructions. Neutral tool and model names (`read`, `strong`) map per agent through `targets.toml`.
+
+### How a role gets called
+
+Spawning a subagent is a tool call:
+
+1. The main agent calls the app's spawn tool with a written **brief** (the call's arguments).
+2. The app starts a fresh agent loop with the role's prompt and tools.
+3. That loop does its own many-step work: reading, searching, running commands.
+4. Its final message comes back as the **tool result**. The main agent never sees the steps in between.
+
+By default the child gets only the brief, not the parent's conversation or reasoning. Some apps also offer a fork mode (the child starts with a copy of the parent's conversation), parallel spawns, or messaging a running subagent.
+
+What this means for writing roles:
+
+- **`description` is the tool documentation.** The main agent reads it to decide when to call the role and what to put in the brief. Say what inputs it needs.
+- **The brief is the only input.** The role's prompt should say what context it expects.
+- **The return value is the only output.** Ask for compact, structured results. For anything large, have the role write a file and return its path. The shared filesystem is the real shared memory.
+
+**Calling a role:** ask for it by name ("have the reviewer check this diff"). The agent's own spawn mechanism does the rest.
+
+---
+
+## Hooks
+
+Hooks are scripts the agent app runs automatically at fixed points: before a tool runs, after a file edit, at session start, when the agent says it's done. The model doesn't decide whether they run, so they turn prose rules ("always format", "never force-push") into rules that always hold. A hook can block an action or send output back to the agent.
+
+| When | Example |
+| --- | --- |
+| After a file edit | Format the file; send lint errors back to the agent |
+| Before a shell command | Block `rm -rf`, `git push --force`, anything touching `.env` |
+| Agent says it's done | Run the tests; if they fail, tell the agent it isn't done |
+| Session start | Inject context: branch, active profile, anything out of date |
+| Agent needs approval | Notify my phone so long runs don't stall |
+
+```
+hooks/
+├── format-on-edit.sh
+├── no-force-push.sh
+├── log-skill-use.sh
+├── session-check.sh
+└── hooks.yaml
+```
+
+```yaml
+# hooks.yaml
+format-on-edit:
+  event: after-edit
+  script: format-on-edit.sh
+no-force-push:
+  event: before-shell
+  script: no-force-push.sh      # exits non-zero to block
+  match: { claude: Bash, codex: Bash, antigravity: run_command }
+log-skill-use:
+  event: skill-loaded
+  script: log-skill-use.sh
+session-check:
+  event: session-start
+  script: session-check.sh
+```
+
+`ak` writes each agent's hook config from `hooks.yaml`. Event names map roughly across agents, but the tool names hooks match on differ, so `match` is per agent.
+
+**Rules:**
+
+- Hooks shipped inside downloaded skills or plugins are **off by default** until enabled.
+- `ak audit` always prints a hook's full command.
+- Where an agent has its own hook review (Codex's `/hooks`), use it.
+
+**`ak`'s own hooks:**
+
+- `log-skill-use` appends a line each time a skill loads, giving real usage counts.
+- `session-check` runs `ak doctor --quick` and tells the agent the active profile and anything out of date.
+
+---
+
+## Commands and permissions
+
+**Commands are skills.** Claude Code treats custom commands as skills called with `/`, so they live in `core/` like any other skill.
+
+**Permissions are merged as-is, never translated.** Claude's allow/deny rules, Codex's sandbox and approval modes and Antigravity's permission settings mean different things. Each agent gets a snippet in `permissions/<agent>.json|toml` that `ak` merges unchanged, and the TUI shows it read-only.
+
+---
+
+## Built-in skills
+
+Built-in skills belong to the agent, so `ak` never moves or edits their files. `builtins.toml` says what each should do, and `ak` writes that into each agent's settings.
+
+```toml
+[claude]
+disable_bundled = false
+overrides = { "code-review" = "off", "claude-api" = "user-invocable-only", "loop" = "name-only" }
+
+[codex]
+bundled = true
+disable = ["imagegen"]
+```
+
+**Claude Code**
+
+| Control | Where | Effect |
+| --- | --- | --- |
+| `skillOverrides` | `~/.claude/settings.json` | Per skill: `on`, `name-only`, `user-invocable-only`, `off` |
+| `disableBundledSkills` | `~/.claude/settings.json` | All bundled skills off except `/doctor` |
+| Shadowing | `core/<same-name>/` | A user skill with a bundled skill's name replaces it |
+| `enabledPlugins` | `~/.claude/settings.json` | Whole-plugin on/off |
+
+`user-invocable-only` is the most useful: the skill stops firing on its own but stays one `/` away.
+
+**Codex**
+
+| Control | Where | Effect |
+| --- | --- | --- |
+| `[skills.bundled] enabled = false` | trusted project `.codex/config.toml` | All system skills off |
+| `[[skills.config]] path = …, enabled = false` | `~/.codex/config.toml` | One skill off |
+| `~/.codex/skills/.system/` | Codex | Never touched |
+
+Shadowing doesn't work in Codex (same-named skills both appear), so give my version a different name and disable the built-in one.
+
+**How `ak` applies it:** merges only its own keys into each settings file, never overwriting it. `builtins.toml` is the only place these change. Check `/skills` in Claude Code after the first sync.
+
+---
+
+## Downloaded skills
+
+Downloaded skills are handled like package dependencies: pinned, updated on purpose, diffed and audited before every update. A skill can quietly gain a script that runs with the agent's shell access.
+
+```toml
+# skills.lock
+[frontend-design]
+source = "github.com/vercel-labs/agent-skills"
+path   = "skills/frontend-design"
+ref    = "a1b2c3d"
+hash   = "sha256:…"                       # folder content hash
+patch  = "patches/frontend-design.patch"  # optional
+
+[subagent-review]
+source = "github.com/someone/claude-skills"
+path   = "skills/subagent-review"
+ref    = "e4f5a6b"
+hash   = "sha256:…"
+agents = ["claude"]                       # optional: limit to these agents
+```
+
+**Agent scope.** Every downloaded skill goes to every agent by default. An optional `agents` list limits it. All downloads stay in `vendor/<owner>/<skill>/` whatever their scope. My own skills use folders instead (`core/` vs `agents/<name>/`).
+
+**Update flow:**
+
+1. `ak outdated` checks each source and lists skills whose upstream moved past `ref`. It also flags sources that disappeared.
+2. `ak update <skill>` fetches into `~/.cache/ak/repos/`, shows the diff, runs `ak audit` and `ak test`.
+3. On confirm, it copies into `vendor/`, reapplies any patch, updates `ref` and `hash`, and commits.
+
+**`ak audit` checks:**
+
+- Hidden Unicode: zero-width (U+200B–U+200F), bidi overrides (U+202A–U+202E, U+2066–U+2069), tag characters (U+E0000–U+E007F).
+- Every script in the skill and every shell command in its instructions.
+- Network calls (`curl`, `wget`, `fetch`), pipe-to-shell (`curl … | sh`), base64 decoding, `eval`.
+- Writes outside the skill's own folder.
+- Any hooks it ships.
+- Content hash matches the lock (catches accidental edits to `vendor/`).
+
+**Rules:** never auto-update; commit `vendor/`; never edit `vendor/` (tweaks go in `patches/`, bigger changes fork into `core/`); read and audit every new skill before enabling it.
+
+---
+
+## Deprecated skills
+
+Retired skills move to `deprecated/` instead of being deleted. They're never linked and hidden from `help` by default.
+
+```
+deprecated/
+├── core/<skill>/
+├── agents/<name>/<skill>/
+└── vendor/<owner>/<skill>/
+```
+
+Each gets a `DEPRECATED.md` with the date, reason and replacement.
+
+| Command | What it does |
+| --- | --- |
+| `ak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves it, writes `DEPRECATED.md`, unlinks on next apply; swaps the replacement into any profile |
+| `ak deprecate --agent <name>` | Retires a whole agent's folder and drops it from `targets.toml` |
+| `ak restore <skill>` | Moves it back and relinks if it was active |
+| `ak list --deprecated` | Retired skills with date, reason, replacement |
+
+Upstream deletions are flagged by `ak outdated` with an offer to deprecate. Skills unused for 60 days (from the `log-skill-use` hook) show as candidates in the TUI.
+
+---
+
+## Project scope
+
+`ak` reads project-level config but never writes it. Repos carry their own skills, MCP servers, hooks and agents (`.agents/skills/`, `.mcp.json`, `.codex/`, `.agents/hooks.json`), which belong to the repo and its other users. Inside a repo, the TUI and `ak list` show those items tagged `[project]` next to my own. I can hide a project item for myself through each agent's user-level override without touching the repo's files. Collaborators who don't use `ak` are unaffected.
+
+---
+
+## Global instructions
+
+`instructions/global.md` is the single source. `ak` writes `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` as one-line imports of it (or a generated copy where an agent can't import), so every agent gets the same text. Antigravity's handling is still to confirm.
+
+It's named `global.md`, not `AGENTS.md`, on purpose: the repo's root `AGENTS.md` is for agents working on this repo, and agents read any `AGENTS.md` they find while working in a folder.
+
+### The built-in system prompt is never touched
+
+Each agent ships with a system prompt tuned by its maker. That prompt is built into the app. It is not `CLAUDE.md` or `AGENTS.md`: those are optional files, empty or missing by default, that get **added on top** of it.
+
+| | Built-in system prompt | `CLAUDE.md` / `AGENTS.md` |
+| --- | --- | --- |
+| Written by | Anthropic / OpenAI / Google | Me |
+| Lives | Inside the agent app | Files on disk, absent by default |
+| Effect | The tuned base behavior | Extra context appended after it |
+| `ak` touches it | **Never** | Only if `global.md` has content |
+
+**Hard rule: `ak` never sets anything that replaces or edits an agent's built-in prompt.** That covers Claude Code's `--system-prompt` flag and output styles, and Codex's `instructions` and `model_instructions_file` config keys. The settings writers have no code path for these keys; `ak audit` flags them if they appear in `permissions/` or any other config `ak` merges, and `ak doctor` warns if one is set on a machine. (`--append-system-prompt`-style additions are allowed but unused.)
+
+**Empty means untouched.** If `global.md` is empty or missing, `ak` creates no `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` at all, and each agent runs exactly as shipped. If one of those files already exists, `ak` only adds or removes its own import line and keeps everything else.
+
+**Keep `global.md` small.** The built-in prompt already covers general behavior. Global instructions are only for things true across all my work that no hook, test or role can enforce: a few lines, not pages. Long instructions compete with the tuned prompt for attention.
+
+A repo's own `AGENTS.md` / `CLAUDE.md` is project scope: `ak` reads it and never writes it.
+
+Keep it short. Anything that can be enforced by a hook, a type, a lint or a test belongs there instead.
+
+---
+
+## MCP servers and plugins
+
+*Later phase; built once more than a couple of servers are in use.*
+
+**MCP servers** are defined once in `mcp.yaml` and written into each agent's config:
+
+```yaml
+github:
+  url: https://api.githubcopilot.com/mcp/
+  token_env: GITHUB_MCP_PAT        # env var name only, never the value
+  tools: [search_code, get_issue]  # optional allowlist where supported
+context7:
+  command: npx
+  args: ["-y", "@upstash/context7-mcp"]
+  agents: [claude, codex]          # optional; default = every agent
+```
+
+| Agent | Where `ak` writes | Notes |
+| --- | --- | --- |
+| Claude Code | via `claude mcp add-json --scope user` | `~/.claude.json` is a busy state file, so use the CLI |
+| Codex | `~/.codex/config.toml` `[mcp_servers.<name>]` | `bearer_token_env_var`, tool allowlists |
+| Antigravity | `~/.gemini/config/mcp_config.json` | Remote servers use `serverUrl` |
+
+`ak` only removes servers it added. Sign-ins (OAuth) happen once per machine per agent and are never synced; `ak doctor` lists what still needs one. Prefer a skill that drives a good CLI (`gh`, `psql`) over an MCP server where one exists, since MCP tool definitions cost more context.
+
+**Plugins** are agent-native bundles (skills, hooks, MCP, commands), so they aren't vendored. `plugins.toml` declares them and `ak` runs each agent's own plugin commands to match:
+
+```toml
+[claude]
+marketplaces = ["cursor/plugins"]
+install = { "pstack@cursor-plugins" = true }
+
+[codex]
+marketplaces = [{ source = "openai/plugins", ref = "v2.1.0" }]
+install = { "codex-security" = true }
+```
+
+Rules: each capability comes from one place (`ak doctor` flags clashes between plugin contents and my own skills or servers), and if I only want a plugin's skills or server, I take those portable parts instead of the plugin.
+
+---
+
+## Interface
+
+The main interface is a terminal UI built with Textual. It runs the same on a laptop, a server over SSH and inside tmux.
+
+**Structure.** The CLI and the TUI are two front-ends on one Python core. Only the core touches disk or calls agents' own CLIs, so the two can't behave differently.
+
+```
+ak/
+├── core/
+│   ├── state.py      # repo + agent dirs + settings → one in-memory model
+│   ├── ops.py        # enable, disable, profile, sync, update, mcp, plugins
+│   └── writers/      # per agent: symlinks, settings merge, generated files
+├── cli.py
+└── tui/
+```
+
+**Plan, then apply.** Toggles build a pending plan, shown before anything changes:
+
+```
++ link   frontend-design → claude, codex
+- link   old-deploy      → claude
+~ claude settings.json   skillOverrides.code-review: on → off
++ mcp    postgres        → codex   (restart Codex)
+```
+
+`a` applies, `esc` discards. The CLI has the same flow as `ak plan` / `ak apply`.
+
+**Safety rails:** a lock file so the CLI and TUI never write at once; a change journal with `ak undo`; live refresh when files change outside the TUI; restart badges on agents whose running session is out of date.
+
+**Tabs:**
+
+| Tab | What it does |
+| --- | --- |
+| Skills | Skills × agents grid; toggle, preview `SKILL.md`, fuzzy search, test results |
+| Roles | Custom agents, which agents get them, their tools and skills |
+| Hooks | Hooks × agents, on/off, full commands |
+| MCP | Servers × agents, sign-in status, allowlists, restart badges |
+| Plugins | Declared vs installed per agent |
+| Built-ins | Each agent's bundled skills and their policy |
+| Profiles | Switch, create from current set, compare |
+| Updates | Outdated vendor skills; diff + audit + tests, approve in place |
+| Deprecated | Retired skills; restore or delete |
+| Context | Estimated startup tokens per agent and what costs most |
+| Machines | Every machine's last synced state (from `state/`); this machine live |
+| History | Change journal + git log, with undo |
+
+**Opening it:**
+
+- `ak` with no arguments opens the TUI. `ak <command>` is the scriptable CLI.
+- tmux popup over a running agent, locally or over SSH: `bind a display-popup -E -w 80% -h 80% "ak"`.
+- `/kit` from inside an agent: with no arguments it opens the popup when the agent runs inside tmux; with arguments (`/kit enable postgres-mcp`) the agent runs the CLI directly.
+- Optional laptop hotkey: a dropdown terminal running `ak` (Ghostty quick terminal, iTerm hotkey window, Raycast).
+
+**When changes take effect.** Files change instantly. Skills often load at the next session (Codex picks up skill changes on its own); MCP changes usually need a restart. For a skill needed right now, `help` + `ak show` works in any agent.
+
+---
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `ak` | Open the TUI |
+| `ak sync [--prune]` | `git pull`, plan, apply; `--prune` removes links for dropped agents |
+| `ak plan` / `ak apply` | Show / apply pending changes |
+| `ak undo` | Revert the last apply |
+| `ak list [--enabled \| --library \| --builtin \| --deprecated]` | Everything with source, scope and status |
+| `ak show <skill>` | Print a skill's `SKILL.md` |
+| `ak enable` / `ak disable <skill> [--agent X]` | Change the active set |
+| `ak profile <name>` | Switch the active set |
+| `ak run <agent> --profile <name>` | Launch an agent with a profile for that session |
+| `ak add <repo> --skill <path>` | Vendor a downloaded skill with a lock entry |
+| `ak outdated` | Vendor skills with upstream changes |
+| `ak update <skill>` | Diff + audit + test, then apply |
+| `ak audit <skill>` | Security checks |
+| `ak test <skill> [--agent X]` | Check a skill triggers |
+| `ak deprecate` / `ak restore <skill>` | Retire or bring back |
+| `ak doctor [--quick \| --ci]` | Health checks |
+
+Every command takes `--json`.
+
+---
+
+## Testing skills
+
+`ak test <skill> [--agent X]` checks that a skill actually triggers. Each skill can ship a `tests.yaml` next to its `SKILL.md`:
+
+```yaml
+should_trigger:
+  - "the login test keeps failing intermittently, figure out why"
+  - "this bug came back after the last fix"
+should_not_trigger:
+  - "rename this variable"
+```
+
+`ak test` runs each agent headless with those prompts, reads the session transcript, and reports whether the skill loaded. A failing test blocks `ak update` from applying a new vendor version unless overridden.
+
+---
+
+## Backups and undo
+
+Before any write to an agent's own files (`settings.json`, `~/.claude.json`, `config.toml`, `mcp_config.json`, `hooks.json`), `ak` copies the file to `~/.local/state/ak/backups/<timestamp>/`. `ak undo` restores the last apply from the journal and these backups. Backups older than 30 days are pruned.
+
+---
+
+## CI
+
+A GitHub Actions workflow runs on every push and weekly:
+
+- `ak doctor --ci` in a clean container with the agents installed: every target path exists and each agent lists the linked skills. Catches agent upgrades that move folders.
+- `ak sync` then `git status --porcelain`: fails if anything generated drifted from what's committed.
+- `ak audit` on every vendor skill; `ak test` on core skills.
+- `ak outdated`: opens an issue when vendor skills have upstream changes.
+
+---
+
+## Gotchas
+
+- `~/.agents/skills` is shared: Codex reads it and other tools may too. Treat anything linked there as close to core.
+- Skill and role names must be unique across every folder.
+- Agent-specific metadata (Codex's `agents/openai.yaml`, Claude-only frontmatter) should be ignored by other agents; verify per agent.
+- Symlinks on Windows need Developer Mode; otherwise `--copy`.
+- Settings files are shared with the agents; `ak` merges its keys only.
+- Agents move their folders on upgrades. CI catches it.
+- Open: how Antigravity loads global instructions.
+
+---
+
+## Roadmap
+
+1. **Core + CLI.** Layout, `targets.toml`, the `ak` package, `sync` / `list` / `enable` / `disable`, plan/apply, lock, journal, `undo`, backups, `--json`. *Done when* a core skill appears in all three agents on two machines after `git clone` + `ak sync`, and `ak undo` reverts it.
+2. **Context control.** `help`, `ak show`, profiles, per-machine state. *Done when* an agent finds and follows a library skill through `help` without linking it.
+3. **TUI.** Skills, Profiles, History tabs; plan/apply; live refresh; tmux popup; `/kit`. *Done when* a skill toggled over SSH appears in that server's agent.
+4. **Vendor pipeline + testing.** Lock with hashes and scope, `add` / `outdated` / `update` / `audit`, patches, `ak test`, deprecation. *Done when* `ak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
+5. **Built-in policy.** `builtins.toml`, settings writers, restart badges. *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
+6. **Roles + hooks.** `roles/` (links + generated Codex TOML), `hooks.yaml` writers, `log-skill-use`, `session-check`, permissions. *Done when* `reviewer` runs read-only in all three agents and `no-force-push` blocks a force push in each.
+7. **Instructions, project scope + doctor.** `instructions/global.md` written to each agent, `[project]` items, `ak doctor`, Context and Machines tabs, setup prompt, CI. *Done when* CI passes on a clean container.
+8. **MCP + plugins (optional).** `mcp.yaml`, `plugins.toml`, writers, tabs.
+
+---
+
+## Prior art
+
+Built from scratch, borrowing from:
+
+| Tool | Idea taken |
+| --- | --- |
+| [Microsoft APM](https://github.com/microsoft/apm) | Content-hash locks, hidden-Unicode scan, trust prompts for transitive MCP servers |
+| [Vercel skills CLI](https://github.com/vercel-labs/skills) | Symlinks to one canonical copy; running a skill without installing it (→ `help` + `ak show`) |
+| [Ruler](https://github.com/intellectronica/ruler) / rulesync / agent_sync | CI drift check with `git status --porcelain` |
+| [agent-rules-sync](https://pypi.org/project/agent-rules-sync/) | Session transcripts as a source of usage data (avoiding its two-way sync) |
+| chezmoi dotfiles setups | One MCP definition rendered per tool; only remove what the tool added |
+| [Plexus](https://minilv.github.io/Plexus/how-to-sync-claude-code-and-codex-skills-mcp.html) | Backups before every write to an agent's files; preview before apply |
+| [pstack / poteto.fyi](https://poteto.fyi/en) | Inverse Pyramid of Trust, verification-first, encode lessons in structure |

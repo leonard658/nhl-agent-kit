@@ -1,0 +1,37 @@
+# core/
+
+My own skills that work in **every** agent. This is the main library.
+
+## What goes here
+
+One folder per skill, each with a `SKILL.md` (Agent Skills standard: YAML frontmatter with `name` and `description`, then instructions). Optional extras inside the skill folder:
+
+```
+core/<skill>/
+├── SKILL.md       # required
+├── tests.yaml     # prompts that should / shouldn't trigger it (ak test)
+├── scripts/       # optional; relative paths, plain bash or Python
+└── references/    # optional; docs the skill points to
+```
+
+Two skills here are special and always on:
+
+- `help/`: the catalog skill. Tells the agent to run `ak list --library` and `ak show <skill>` to find and read library skills on demand.
+- `kit/`: the `/kit` bridge. With no arguments it opens the `ak` TUI as a tmux popup; with arguments it runs the `ak` CLI.
+
+## Conventions
+
+- **Agent-neutral.** No agent-specific tool names, syntax or features. If a skill only works in one agent, it belongs in `agents/<agent>/`.
+- **Name = folder name**, lowercase with hyphens, unique across the whole repo.
+- **Description first.** Lead with what it does and when to use it; agents choose skills by description.
+- **Every skill has a `tests.yaml`.**
+- **Commands are skills.** A slash command is just a skill called with `/`.
+
+## How ak uses it
+
+`ak` links each skill folder that contains a `SKILL.md` into every agent's skills folder, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
+
+## Don't
+
+- Don't put a skill here whose only job is starting a subagent. Make it a role in `roles/`.
+- Don't delete a skill. Use `ak deprecate`.
