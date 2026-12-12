@@ -9,17 +9,17 @@ One folder per skill, each with a `SKILL.md` (Agent Skills standard: YAML frontm
 ```
 core/<skill>/
 ├── SKILL.md       # required
-├── tests.yaml     # prompts that should / shouldn't trigger it (ak test)
+├── tests.yaml     # prompts that should / shouldn't trigger it (nak test)
 ├── scripts/       # optional; relative paths, plain bash or Python
 └── references/    # optional; docs the skill points to
 ```
 
 Two skills here are special and always on:
 
-- `help/`: the catalog skill. Tells the agent to run `ak list --library` and `ak show <skill>` to find and read library skills on demand.
-- `kit/`: the `/kit` bridge. With no arguments it opens the `ak` TUI as a tmux popup; with arguments it runs the `ak` CLI.
+- `help/`: the catalog skill. Tells the agent to run `nak list --library` and `nak show <skill>` to find and read library skills on demand.
+- `kit/`: the `/kit` bridge. With no arguments it opens the `nak` TUI as a tmux popup; with arguments it runs the `nak` CLI.
 
-`kit-canary/` is a test fixture, not a real skill. When asked for the "kit canary check" it replies `KIT-CANARY-OK kit-canary v1`, which proves a skill reached an agent and loaded. Use it to test `ak` (sync, profiles, `help`, `ak test`, deprecate) while it's being built. Its description is narrow so it never fires in real work.
+`kit-canary/` is a test fixture, not a real skill. When asked for the "kit canary check" it replies `KIT-CANARY-OK kit-canary v1`, which proves a skill reached an agent and loaded. Use it to test `nak` (sync, profiles, `help`, `nak test`, deprecate) while it's being built. Its description is narrow so it never fires in real work.
 
 ## Conventions
 
@@ -29,11 +29,11 @@ Two skills here are special and always on:
 - **Every skill has a `tests.yaml`.**
 - **Commands are skills.** A slash command is just a skill called with `/`.
 
-## How ak uses it
+## How nak uses it
 
-`ak` links each skill folder that contains a `SKILL.md` into every agent's skills folder, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
+`nak` links each skill folder that contains a `SKILL.md` into every agent's skills folder, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
 
 ## Don't
 
 - Don't put a skill here whose only job is starting a subagent. Make it a role in `roles/`.
-- Don't delete a skill. Use `ak deprecate`.
+- Don't delete a skill. Use `nak deprecate`.

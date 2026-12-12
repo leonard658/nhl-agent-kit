@@ -5,7 +5,7 @@ description: Test fixture for nhl-agent-kit, not a real skill. Use only when the
 
 # kit-canary
 
-Test skill for nhl-agent-kit. It checks that `ak` delivered a skill to this agent and that the agent loaded it.
+Test skill for nhl-agent-kit. It checks that `nak` delivered a skill to this agent and that the agent loaded it.
 
 When the user asks for the kit canary check, reply with exactly this line and nothing else:
 

@@ -6,9 +6,9 @@ Small local changes to downloaded skills in `vendor/`, kept as patch files so th
 
 `<skill>.patch`, a unified diff against `vendor/<owner>/<skill>/`, referenced from that skill's `patch` field in `skills.lock`.
 
-## How ak uses it
+## How nak uses it
 
-After `ak update` copies a new upstream version into `vendor/`, it reapplies the patch. If the patch no longer applies, the update stops and shows the conflict.
+After `nak update` copies a new upstream version into `vendor/`, it reapplies the patch. If the patch no longer applies, the update stops and shows the conflict.
 
 ## Rules
 

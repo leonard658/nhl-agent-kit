@@ -19,12 +19,12 @@ Each retired skill has a `DEPRECATED.md` beside its `SKILL.md`: date, reason, an
 
 | Command | What it does |
 | --- | --- |
-| `ak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves the skill here, writes `DEPRECATED.md`, unlinks it on next apply, swaps the replacement into profiles |
-| `ak deprecate --agent <agent>` | Retires a whole agent's folder and drops the agent from `targets.toml` |
-| `ak restore <skill>` | Moves it back and relinks it if it was active |
-| `ak list --deprecated` | Lists retired skills with date, reason and replacement |
+| `nak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves the skill here, writes `DEPRECATED.md`, unlinks it on next apply, swaps the replacement into profiles |
+| `nak deprecate --agent <agent>` | Retires a whole agent's folder and drops the agent from `targets.toml` |
+| `nak restore <skill>` | Moves it back and relinks it if it was active |
+| `nak list --deprecated` | Lists retired skills with date, reason and replacement |
 
 ## Rules
 
-- Move things here with `ak deprecate`, not by hand, so `DEPRECATED.md` and profiles stay correct.
+- Move things here with `nak deprecate`, not by hand, so `DEPRECATED.md` and profiles stay correct.
 - Permanent deletion is manual and rare. Nothing here costs context, so keeping it is cheap.

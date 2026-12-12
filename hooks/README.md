@@ -9,8 +9,8 @@ hooks/
 ├── hooks.yaml          # which script runs on which event, per agent
 ├── format-on-edit.sh
 ├── no-force-push.sh
-├── log-skill-use.sh    # ak's own: logs each skill load (usage counts)
-└── session-check.sh    # ak's own: runs ak doctor --quick at session start
+├── log-skill-use.sh    # nak's own: logs each skill load (usage counts)
+└── session-check.sh    # nak's own: runs nak doctor --quick at session start
 ```
 
 ```yaml
@@ -24,9 +24,9 @@ no-force-push:
 
 Neutral events: `before-shell`, `before-tool`, `after-edit`, `after-tool`, `session-start`, `session-end`, `agent-done`, `needs-approval`, `skill-loaded`.
 
-## How ak uses it
+## How nak uses it
 
-`ak` reads only `hooks.yaml` and writes each agent's hook config from it: `~/.claude/settings.json` (Claude Code), `~/.codex/hooks.json` or `[hooks]` in `~/.codex/config.toml` (Codex), `~/.gemini/config/hooks.json` (Antigravity). It merges only its own entries and backs up each file first.
+`nak` reads only `hooks.yaml` and writes each agent's hook config from it: `~/.claude/settings.json` (Claude Code), `~/.codex/hooks.json` or `[hooks]` in `~/.codex/config.toml` (Codex), `~/.gemini/config/hooks.json` (Antigravity). It merges only its own entries and backs up each file first.
 
 ## Conventions
 
@@ -36,6 +36,6 @@ Neutral events: `before-shell`, `before-tool`, `after-edit`, `after-tool`, `sess
 
 ## Rules
 
-- **Hooks run code with no judgment in between.** Read every hook before enabling it. `ak audit` prints each hook's full command.
+- **Hooks run code with no judgment in between.** Read every hook before enabling it. `nak audit` prints each hook's full command.
 - Hooks that arrive inside downloaded skills or plugins are **off by default** until enabled here.
 - Where an agent has its own hook review (Codex's `/hooks`), use it; don't bypass it.

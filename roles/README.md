@@ -31,11 +31,11 @@ A subagent is called like a tool: the main agent writes a brief, the role works 
 - **The brief is the only input.** The body should state what context it expects; the parent's conversation does not carry over.
 - **The final message is the only output.** Ask for compact, structured results. For large output, write a file and return its path.
 
-## How ak uses it
+## How nak uses it
 
-- Claude Code and Antigravity read Markdown custom agents. `ak` writes each one into `~/.claude/agents/` and `~/.gemini/config/agents/` with the neutral `tools` and `model` mapped through `targets.toml`. Antigravity also needs `subagent: true` and `mainAgent: false`, and has no model field.
-- Codex reads TOML, so `ak` generates `~/.codex/agents/<name>.toml` (`name`, `description`, `model`, and the body as `developer_instructions`). Codex can't limit a role's tools: the role inherits the parent session's sandbox and approvals. Don't rely on `tools:` for safety in Codex.
-- `ak` only treats `.md` files whose frontmatter has `name` and `description` as roles, so this README is ignored.
+- Claude Code and Antigravity read Markdown custom agents. `nak` writes each one into `~/.claude/agents/` and `~/.gemini/config/agents/` with the neutral `tools` and `model` mapped through `targets.toml`. Antigravity also needs `subagent: true` and `mainAgent: false`, and has no model field.
+- Codex reads TOML, so `nak` generates `~/.codex/agents/<name>.toml` (`name`, `description`, `model`, and the body as `developer_instructions`). Codex can't limit a role's tools: the role inherits the parent session's sandbox and approvals. Don't rely on `tools:` for safety in Codex.
+- `nak` only treats `.md` files whose frontmatter has `name` and `description` as roles, so this README is ignored.
 
 ## Don't
 

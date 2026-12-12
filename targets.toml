@@ -6,13 +6,13 @@
 #
 # Keys (paths start with ~ and use forward slashes on every OS):
 #   name           display name
-#   cli            command that runs the agent (used by `ak test`, `ak run`, `ak doctor`)
+#   cli            command that runs the agent (used by `nak test`, `nak run`, `nak doctor`)
 #   skills         folder that receives one symlink per active skill
 #   agents         folder for roles (custom agents / subagents)
 #   agent_format   "md"   = link roles/<name>.md as-is (YAML frontmatter + body)
 #                  "toml" = generate <name>.toml from the role
-#   settings       the agent's main settings file (`ak` merges only its own keys)
-#   hooks          file `ak` writes hook entries into
+#   settings       the agent's main settings file (`nak` merges only its own keys)
+#   hooks          file `nak` writes hook entries into
 #   mcp            where MCP servers go; "cli" = use the agent's own CLI, not a file
 #   instructions   global instructions file fed from instructions/global.md
 #   import         how instructions/global.md is pulled in:
@@ -29,7 +29,7 @@
 # Neutral model names: fast, strong, inherit
 #
 # Sources checked 2026-12-12 against Claude Code 2.1.316, Codex CLI 0.153.4 and
-# Antigravity CLI 1.5.27. Agents move folders on upgrades; `ak doctor` re-checks.
+# Antigravity CLI 1.5.27. Agents move folders on upgrades; `nak doctor` re-checks.
 #
 # Verification status (2026-12-12):
 #   claude, antigravity: skills, agents, instructions + import, every tool name and

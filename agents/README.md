@@ -20,11 +20,11 @@ It uses something only one agent has: Claude-only frontmatter, a Codex `agents/o
 - **Prefix names** so they never collide with core skills: `cc-` (Claude Code), `cx-` (Codex), `ag-` (Antigravity).
 - The subfolder name must match the agent's section name in `targets.toml`.
 
-## How ak uses it
+## How nak uses it
 
-`ak` links `agents/<agent>/<skill>/` only into that agent's skills folder, and only if the skill is active.
+`nak` links `agents/<agent>/<skill>/` only into that agent's skills folder, and only if the skill is active.
 
 ## Adding or removing an agent
 
 - **Add:** create `agents/<agent>/` (only if it needs skills of its own) and add a section to `targets.toml`.
-- **Remove:** `ak deprecate --agent <agent>` moves the whole subfolder into `deprecated/agents/` and drops it from `targets.toml`.
+- **Remove:** `nak deprecate --agent <agent>` moves the whole subfolder into `deprecated/agents/` and drops it from `targets.toml`.

@@ -15,12 +15,12 @@ permissions/
 
 Each file holds only the permission keys, copied from that agent's docs.
 
-## How ak uses it
+## How nak uses it
 
-`ak` merges each file's keys into the agent's config unchanged, backs up the file first, and shows the result read-only in the TUI. It never converts between agents.
+`nak` merges each file's keys into the agent's config unchanged, backs up the file first, and shows the result read-only in the TUI. It never converts between agents.
 
 ## Don't
 
-- Don't put prompt-replacing keys here (Codex's `instructions` / `model_instructions_file`); `ak audit` blocks them.
+- Don't put prompt-replacing keys here (Codex's `instructions` / `model_instructions_file`); `nak audit` blocks them.
 - Don't loosen permissions without a reason in the commit message.
 - Don't put secrets here.

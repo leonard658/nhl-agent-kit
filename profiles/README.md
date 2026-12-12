@@ -16,12 +16,12 @@ frontend-design
 
 `default.txt` is used when no profile is chosen. Keep profiles small: every linked skill costs context in every session.
 
-## How ak uses it
+## How nak uses it
 
-- `ak profile <name>` switches the active set globally on this machine.
-- `ak run <agent> --profile <name>` applies it to one session only, where the agent supports per-session config (Codex's `--profile`); otherwise it falls back to switching globally.
-- Machine-specific additions live in `~/.config/ak/enabled`, not here.
-- `ak` reads only `.txt` files, so this README is ignored.
+- `nak profile <name>` switches the active set globally on this machine.
+- `nak run <agent> --profile <name>` applies it to one session only, where the agent supports per-session config (Codex's `--profile`); otherwise it falls back to switching globally.
+- Machine-specific additions live in `~/.config/nak/enabled`, not here.
+- `nak` reads only `.txt` files, so this README is ignored.
 
 ## Profiles vs roles
 
