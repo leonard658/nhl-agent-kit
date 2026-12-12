@@ -468,7 +468,7 @@ Each agent ships with a system prompt tuned by its maker. That prompt is built i
 
 **Hard rule: `ak` never sets anything that replaces or edits an agent's built-in prompt.** That covers Claude Code's `--system-prompt` flag and output styles, and Codex's `instructions` and `model_instructions_file` config keys. The settings writers have no code path for these keys; `ak audit` flags them if they appear in `permissions/` or any other config `ak` merges, and `ak doctor` warns if one is set on a machine. (`--append-system-prompt`-style additions are allowed but unused.)
 
-**Empty means untouched.** If `global.md` is empty or missing, `ak` creates no `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` at all, and each agent runs exactly as shipped. If one of those files already exists, `ak` only adds or removes its own import line and keeps everything else.
+**Empty means untouched.** If `global.md` is empty or missing, `ak` creates no `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.gemini/GEMINI.md` at all, and each agent runs exactly as shipped. If one of those files already exists, `ak` only adds or removes its own import line and keeps everything else.
 
 **Keep `global.md` small.** The built-in prompt already covers general behavior. Global instructions are only for things true across all my work that no hook, test or role can enforce: a few lines, not pages. Long instructions compete with the tuned prompt for attention.
 
@@ -643,7 +643,6 @@ A GitHub Actions workflow runs on every push and weekly:
 - Settings files are shared with the agents; `ak` merges its keys only.
 - Agents move their folders on upgrades. CI catches it.
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals.
-- Antigravity's `~/.gemini/GEMINI.md` path comes from its own bundled docs and binary, not a live test; confirm it when `instructions/global.md` gets content.
 
 ---
 
