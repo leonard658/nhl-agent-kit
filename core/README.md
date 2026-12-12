@@ -19,6 +19,8 @@ Two skills here are special and always on:
 - `help/`: the catalog skill. Tells the agent to run `ak list --library` and `ak show <skill>` to find and read library skills on demand.
 - `kit/`: the `/kit` bridge. With no arguments it opens the `ak` TUI as a tmux popup; with arguments it runs the `ak` CLI.
 
+`kit-canary/` is a test fixture, not a real skill. When asked for the "kit canary check" it replies `KIT-CANARY-OK kit-canary v1`, which proves a skill reached an agent and loaded. Use it to test `ak` (sync, profiles, `help`, `ak test`, deprecate) while it's being built. Its description is narrow so it never fires in real work.
+
 ## Conventions
 
 - **Agent-neutral.** No agent-specific tool names, syntax or features. If a skill only works in one agent, it belongs in `agents/<agent>/`.

@@ -1,0 +1,6 @@
+should_trigger:
+  - "run the kit canary check"
+  - "do the kit canary check and tell me the result"
+should_not_trigger:
+  - "rename this variable"
+  - "what does a canary deployment mean?"
