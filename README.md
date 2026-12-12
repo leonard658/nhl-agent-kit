@@ -144,33 +144,30 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 
 ## Agents
 
-Agents are data, not code. `targets.toml` lists where each agent reads things and how neutral names map to each agent's own.
+Agents are data, not code. `targets.toml` lists where each agent reads things and how neutral names map to each agent's own. The file's header comment documents every key.
 
 ```toml
 [claude]
-skills   = "~/.claude/skills"
-agents   = "~/.claude/agents"
-settings = "~/.claude/settings.json"
-tools    = { read = "Read", grep = "Grep", glob = "Glob", shell = "Bash", edit = "Edit" }
-models   = { fast = "...", strong = "..." }
-
-[codex]
-skills   = "~/.agents/skills"
-agents   = "~/.codex/agents"
-settings = "~/.codex/config.toml"
-
-[antigravity]
-skills   = "~/.gemini/config/skills"
-agents   = "~/.gemini/config/agents"
-hooks    = "~/.gemini/config/hooks.json"
-mcp      = "~/.gemini/config/mcp_config.json"
+skills       = "~/.claude/skills"
+agents       = "~/.claude/agents"
+agent_format = "md"
+instructions = "~/.claude/CLAUDE.md"
+import       = "@{path}"
+tool_limits  = "allowlist"
+tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = "Bash", web = ["WebFetch", "WebSearch"] }
+models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
+# … plus name, cli, settings, hooks, mcp; [codex] and [antigravity] follow
 ```
+
+Neutral tool names: `read`, `grep`, `glob`, `edit`, `write`, `shell`, `web`. Neutral model names: `fast`, `strong`, `inherit`.
 
 | Agent | User skills | Custom agents | Hooks | Instructions |
 | --- | --- | --- | --- | --- |
-| Claude Code | `~/.claude/skills/` | `~/.claude/agents/*.md` | `settings.json` | `CLAUDE.md` |
-| Codex | `~/.agents/skills/` (older: `~/.codex/skills/`) | `~/.codex/agents/*.toml` | `hooks.json` or `[hooks]` in `config.toml` | `AGENTS.md` |
-| Antigravity | `~/.gemini/config/skills/` (CLI: `~/.gemini/antigravity-cli/skills/`) | `~/.gemini/config/agents/*.md` | `~/.gemini/config/hooks.json` | to confirm |
+| Claude Code | `~/.claude/skills/` | `~/.claude/agents/*.md` | `settings.json` | `~/.claude/CLAUDE.md` (import line) |
+| Codex | `~/.agents/skills/` (older: `~/.codex/skills/`) | `~/.codex/agents/*.toml` | `~/.codex/hooks.json` | `~/.codex/AGENTS.md` (generated copy) |
+| Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/*.md` | `~/.gemini/config/hooks.json` | `~/.gemini/GEMINI.md` (`@[label](path)` include) |
+
+**What each agent can enforce on a role differs.** Claude Code and Antigravity take a tool allowlist. Codex roles can only set the model and instructions; the sandbox and approvals come from the parent session, so a Codex role's `tools:` can't be enforced (`tool_limits = "none"`). Antigravity agent files have no model field, so roles there run on the session's model, and they need `subagent: true` and `mainAgent: false` in the frontmatter.
 
 **Adding an agent:** find its folders in its docs, add a section to `targets.toml`, create `agents/<name>/` only if it needs skills of its own, add a `[<name>]` section to `builtins.toml` if it has built-ins worth controlling, then run `ak sync`.
 
@@ -238,7 +235,7 @@ Specialized agents live in one place, `roles/`, as real custom agents. No skill 
 | --- | --- | --- |
 | Answers | *How* to do something | *Who* does it, with *what access* |
 | Runs in | The current agent's session | A separate agent with its own context |
-| Tool limits | None of its own | Enforced by the agent app |
+| Tool limits | None of its own | Enforced by the agent app (not in Codex) |
 | Context cost | Its instructions join the main session | Main session sees only the returned result |
 | Model | Same as the main session | Can differ |
 
@@ -454,7 +451,7 @@ Upstream deletions are flagged by `ak outdated` with an offer to deprecate. Skil
 
 ## Global instructions
 
-`instructions/global.md` is the single source. `ak` writes `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` as one-line imports of it (or a generated copy where an agent can't import), so every agent gets the same text. Antigravity's handling is still to confirm.
+`instructions/global.md` is the single source. `ak` adds a one-line import of it to `~/.claude/CLAUDE.md` (`@path`) and `~/.gemini/GEMINI.md` (`@[global](path)`), and writes `~/.codex/AGENTS.md` as a generated copy because Codex can't import. Every agent gets the same text. The paths and import syntax are in `targets.toml`.
 
 It's named `global.md`, not `AGENTS.md`, on purpose: the repo's root `AGENTS.md` is for agents working on this repo, and agents read any `AGENTS.md` they find while working in a folder.
 
@@ -645,7 +642,8 @@ A GitHub Actions workflow runs on every push and weekly:
 - Symlinks on Windows need Developer Mode; otherwise `--copy`.
 - Settings files are shared with the agents; `ak` merges its keys only.
 - Agents move their folders on upgrades. CI catches it.
-- Open: how Antigravity loads global instructions.
+- Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals.
+- Antigravity's `~/.gemini/GEMINI.md` path comes from its own bundled docs and binary, not a live test; confirm it when `instructions/global.md` gets content.
 
 ---
 
@@ -656,7 +654,7 @@ A GitHub Actions workflow runs on every push and weekly:
 3. **TUI.** Skills, Profiles, History tabs; plan/apply; live refresh; tmux popup; `/kit`. *Done when* a skill toggled over SSH appears in that server's agent.
 4. **Vendor pipeline + testing.** Lock with hashes and scope, `add` / `outdated` / `update` / `audit`, patches, `ak test`, deprecation. *Done when* `ak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
 5. **Built-in policy.** `builtins.toml`, settings writers, restart badges. *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
-6. **Roles + hooks.** `roles/` (links + generated Codex TOML), `hooks.yaml` writers, `log-skill-use`, `session-check`, permissions. *Done when* `reviewer` runs read-only in all three agents and `no-force-push` blocks a force push in each.
+6. **Roles + hooks.** `roles/` (links + generated Codex TOML), `hooks.yaml` writers, `log-skill-use`, `session-check`, permissions. *Done when* `reviewer` runs read-only in Claude Code and Antigravity, runs in Codex (which can't limit a role's tools), and `no-force-push` blocks a force push in each.
 7. **Instructions, project scope + doctor.** `instructions/global.md` written to each agent, `[project]` items, `ak doctor`, Context and Machines tabs, setup prompt, CI. *Done when* CI passes on a clean container.
 8. **MCP + plugins (optional).** `mcp.yaml`, `plugins.toml`, writers, tabs.
 

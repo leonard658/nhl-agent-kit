@@ -33,8 +33,8 @@ A subagent is called like a tool: the main agent writes a brief, the role works 
 
 ## How ak uses it
 
-- Claude Code and Antigravity read Markdown custom agents, so `ak` links the file into `~/.claude/agents/` and `~/.gemini/config/agents/`.
-- Codex reads TOML, so `ak` generates `~/.codex/agents/<name>.toml` from the frontmatter and body.
+- Claude Code and Antigravity read Markdown custom agents. `ak` writes each one into `~/.claude/agents/` and `~/.gemini/config/agents/` with the neutral `tools` and `model` mapped through `targets.toml`. Antigravity also needs `subagent: true` and `mainAgent: false`, and has no model field.
+- Codex reads TOML, so `ak` generates `~/.codex/agents/<name>.toml` (`name`, `description`, `model`, and the body as `developer_instructions`). Codex can't limit a role's tools: the role inherits the parent session's sandbox and approvals. Don't rely on `tools:` for safety in Codex.
 - `ak` only treats `.md` files whose frontmatter has `name` and `description` as roles, so this README is ignored.
 
 ## Don't

@@ -1,0 +1,84 @@
+# targets.toml: where each agent reads things, and how neutral names map to its own.
+#
+# Agents are data, not code. One section per agent; the section name is the
+# agent's id everywhere else in the repo (agents/<id>/, builtins.toml, `agents:`
+# lists in roles, hooks.yaml and skills.lock).
+#
+# Keys (paths start with ~ and use forward slashes on every OS):
+#   name           display name
+#   cli            command that runs the agent (used by `ak test`, `ak run`, `ak doctor`)
+#   skills         folder that receives one symlink per active skill
+#   agents         folder for roles (custom agents / subagents)
+#   agent_format   "md"   = link roles/<name>.md as-is (YAML frontmatter + body)
+#                  "toml" = generate <name>.toml from the role
+#   settings       the agent's main settings file (`ak` merges only its own keys)
+#   hooks          file `ak` writes hook entries into
+#   mcp            where MCP servers go; "cli" = use the agent's own CLI, not a file
+#   instructions   global instructions file fed from instructions/global.md
+#   import         how instructions/global.md is pulled in:
+#                    a template with {path} = add that one line to the file
+#                    "copy"                 = write a generated copy (agent can't import)
+#   tools          neutral tool name -> the agent's tool name(s). A list means the
+#                  neutral tool needs all of them. An empty table means the agent
+#                  can't limit a role's tools (see tool_limits).
+#   tool_limits    how a role's `tools:` is enforced: "allowlist" or "none"
+#   models         neutral model name -> value for the role's model field.
+#                  An empty table means roles always run on the session's model.
+#
+# Neutral tool names: read, grep, glob, edit, write, shell, web
+# Neutral model names: fast, strong, inherit
+#
+# Sources checked 2026-12-12 against Claude Code 2.1.316, Codex CLI 0.153.4 and
+# Antigravity CLI 1.5.27. Agents move folders on upgrades; `ak doctor` re-checks.
+#
+# Verification status (2026-12-12):
+#   claude, antigravity: skills, agents, instructions + import, every tool name and
+#     the model names were tested live in the real global folders.
+#   codex: NOT tested live; its login had expired (401 invalid_refresh_token).
+#     Its values come from Codex's source and its local model list only.
+#   hooks and mcp paths: not tested for any agent yet (build-order items 10 and 14).
+
+[claude]
+name         = "Claude Code"
+cli          = "claude"
+skills       = "~/.claude/skills"
+agents       = "~/.claude/agents"
+agent_format = "md"
+settings     = "~/.claude/settings.json"
+hooks        = "~/.claude/settings.json"
+mcp          = "cli"                          # `claude mcp add-json --scope user`; ~/.claude.json is a busy state file
+instructions = "~/.claude/CLAUDE.md"
+import       = "@{path}"
+tool_limits  = "allowlist"
+tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = "Bash", web = ["WebFetch", "WebSearch"] }
+models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
+
+[codex]
+name         = "Codex"
+cli          = "codex"
+skills       = "~/.agents/skills"             # $HOME/.agents/skills; older installs used ~/.codex/skills
+agents       = "~/.codex/agents"
+agent_format = "toml"                         # name, description, developer_instructions (= role body), model
+settings     = "~/.codex/config.toml"
+hooks        = "~/.codex/hooks.json"
+mcp          = "~/.codex/config.toml"         # [mcp_servers.<name>]
+instructions = "~/.codex/AGENTS.md"
+import       = "copy"                         # Codex AGENTS.md has no import syntax
+tool_limits  = "none"                         # a role can set model and instructions only; the sandbox is inherited from the parent session
+tools        = {}
+models       = { fast = "gpt-5.6-luna", strong = "gpt-6-astra", inherit = "" }   # "" = omit the model key
+
+[antigravity]
+name         = "Antigravity"
+cli          = "agy"
+skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI
+agents       = "~/.gemini/config/agents"
+agent_format = "md"                           # frontmatter also needs `subagent: true` and `mainAgent: false`
+settings     = "~/.gemini/config/config.json"
+hooks        = "~/.gemini/config/hooks.json"
+mcp          = "~/.gemini/config/mcp_config.json"
+instructions = "~/.gemini/GEMINI.md"
+import       = "@[global]({path})"            # rule files expand @[label](path) includes
+tool_limits  = "allowlist"                    # omitting `tools` gives only a small read-only default set
+tools        = { read = "read_file", grep = "read_file", glob = "read_file", edit = "edit_file", write = "write_file", shell = ["run_command", "manage_task"], web = "search_web" }
+models       = {}                             # agent frontmatter has no model field
