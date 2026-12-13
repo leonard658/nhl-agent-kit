@@ -50,24 +50,39 @@ A small Python tool, `nak`, connects the repo to each agent. It links skills int
 
 ## New machine setup
 
-Install any one agent, clone this repo, then paste this prompt into the agent:
+Works on Windows, macOS and Linux. You need git, Python 3.12 or newer, and at least one agent (Claude Code, Codex, Antigravity) installed and signed in. Then paste this prompt into any of them:
 
 ```text
-Set up nhl-agent-kit on this machine.
+Set up nhl-agent-kit on this machine. Work step by step and show me each command's output.
 
-1. Install the nak CLI from this repo with pipx: `pipx install -e ~/nhl-agent-kit`.
-   If pipx is missing, install it first.
-2. Run `nak sync` and show me the plan before applying it.
-3. Run `nak doctor` and report every check that fails, with the fix for each.
-4. List any MCP servers that still need a sign-in on this machine and walk me
-   through signing in to each one, one at a time.
-5. If I use tmux, add this binding to ~/.tmux.conf so the nak TUI opens as a popup:
-   bind a display-popup -E -w 80% -h 80% "nak"
-6. Finish with a summary: agents found, skills linked per agent, anything left to do.
+1. Check the prerequisites: git, Python 3.12 or newer, and which agent CLIs are installed
+   (claude, codex, agy). For each agent CLI found, check it's signed in (for Codex:
+   `codex login status`). Tell me what's missing and stop if Python is older than 3.12.
+2. Clone https://github.com/leonard658/nhl-agent-kit into ~/nhl-agent-kit (on Windows,
+   %USERPROFILE%\nhl-agent-kit). If it's already there, run `git pull` in it instead.
+3. Install the nak CLI from that folder:
+   - If pipx is available: `pipx install -e ~/nhl-agent-kit` (adds `nak` and
+     `nak-check-real-home` to PATH).
+   - Otherwise make a venv in the repo: `python -m venv .venv`, then
+     `.venv/Scripts/python -m pip install -e .` (`.venv/bin/python` on macOS/Linux),
+     and use `.venv/Scripts/nak` / `.venv/bin/nak` for every nak command below.
+   Confirm with `nak --version`.
+4. Run the phase 1 check: `nak-check-real-home`. It pulls, shows a plan that only adds
+   the kit-canary test skill, asks before applying, proves each agent loads it from its
+   own skills folder, then undoes everything and confirms the folders are unchanged.
+   Answer its question only after showing me the plan. Report every FAIL line. Every
+   agent in targets.toml must be installed and signed in for it to pass; a missing
+   one is reported as a FAIL, which is fine if I don't use that agent here.
+5. Run `nak plan` and show me the output. Only after I approve, run `nak apply`.
+6. Finish with a summary: agents found, skills linked per agent (`nak list`), the
+   check's result, and anything left to do.
 
-Do not edit anything inside ~/nhl-agent-kit itself. Ask before changing any file
-outside the agents' own config folders.
+Rules: never edit files inside ~/nhl-agent-kit, and never edit the agents' own folders
+(~/.claude, ~/.codex, ~/.agents, ~/.gemini) by hand; nak makes every change there. Ask
+before changing anything else.
 ```
+
+On Windows without Developer Mode, nak links skills with directory junctions (no admin rights needed) and copies them into Antigravity's folder, which doesn't read junctions. `nak doctor`, MCP sign-in and the TUI popup join this prompt as they're built (see [Roadmap](#roadmap)).
 
 ---
 

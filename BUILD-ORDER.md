@@ -31,12 +31,13 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
 6. [x] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set. Read-only; returns errors (stop a plan) and warnings instead of raising, except for a missing or broken `targets.toml`. 53 tests (counting parametrized cases); 16/16 planted bugs caught.
 7. [x] `profiles/default.txt` with just `kit-canary` (test input, not content).
 8. [x] `nak/core/plan.py`: wanted links vs. current links → plan; apply, lock, journal, backups, `undo` (a stack). Link modes: symlink → junction (Windows without Developer Mode) → copy. Owns only links into the repo and marked copies; anything else is a conflict and left alone. 41 tests (each run in every mode the machine supports); 22/22 planted bugs caught.
-   - [ ] Symlink mode is untested on this machine (Developer Mode is off); it runs on macOS/Linux and in CI.
+   - [ ] Symlink mode is untested on this machine (Developer Mode is off); a Mac or Linux machine running `nak-check-real-home` covers it.
    - [x] Junctions, checked live: Claude Code and Codex discover skills through them; **Antigravity's discovery skips them** (with a copy its first action is reading `SKILL.md`; with a junction it searches the disk first). `targets.toml` marks it `junctions = false`, and nak copies into its folder instead.
    - [x] `sync --prune`: apply records every skills folder it writes to (`~/.local/state/nak/folders.json`); `--prune` removes nak's own entries from folders no agent reads any more. Without it they're listed as a note.
 9. [x] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, through `nak/core/ops.py`. `apply`/`sync` show the plan and ask (`--yes` to skip; required when not interactive). `enable`/`disable` edit `~/.config/nak/enabled`, touching only that skill's lines and adding none when the profile already gives the result. 31 command tests, including a real `git pull` from a local remote; 22/22 planted bugs caught. `list --builtin` waits for `builtins.toml`.
 10. [x] Phase 1 check on this machine (2026-12-13): `nak apply` into the real home → kit-canary loaded from the user-scope folder in Claude Code, Antigravity and Codex, each proven from its own event stream → `nak undo` → gone in all three, and the real skill folders are identical to before (30/30 checks).
-   - [ ] The roadmap's "done when" also says two machines: repeat on the second machine after `git clone` + `nak sync`.
+   - [x] The check is in the repo: `nak-check-real-home` (`nak/check_real_home.py`, evidence rules shared with the live tests in `nak/liveproof.py`). Passed on this machine 29/29.
+   - [ ] Second machine (another Windows PC): paste the README's "New machine setup" prompt into an agent there; it clones, installs, and runs `nak-check-real-home`. Later also a Linux VPS or Mac, which will exercise symlink mode.
    - [ ] Codex hooks are parsed but didn't fire in a test (phase 6).
 
 ## Later: library content (after phase 1)
