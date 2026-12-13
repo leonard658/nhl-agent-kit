@@ -33,23 +33,38 @@ def _real_agent_paths() -> list[Path]:
     return sorted(paths)
 
 
-def _fingerprint(p: Path) -> str:
-    """Changes if anything at or under p is added, removed, retargeted or rewritten."""
+def _fingerprint(p: Path) -> dict[str, str]:
+    """Every entry at or under p -> its size, mtime, link target (and hash for a top-level
+    file). Changes if anything is added, removed, retargeted or rewritten."""
     if p.is_symlink() or p.is_file():
         target = os.readlink(p) if p.is_symlink() else ""
         content = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "dangling"
-        return f"file:{target}:{content}"
+        return {".": f"file:{target}:{content}"}
     if p.is_dir():
-        h = hashlib.sha256()
-        for root, dirs, files in os.walk(p):            # doesn't follow symlinked dirs
+        out = {}
+        errors = []
+        for root, dirs, files in os.walk(p, onerror=errors.append):     # doesn't follow symlinked dirs
             dirs[:] = sorted(d for d in dirs if Path(root, d) not in GUARD_IGNORE)
             for name in sorted(dirs + files):
                 c = Path(root, name)
-                st = c.lstat()
-                link = os.readlink(c) if c.is_symlink() else ""
-                h.update(f"{c.relative_to(p)}|{st.st_size}|{st.st_mtime_ns}|{link}\n".encode())
-        return "dir:" + h.hexdigest()
-    return "missing"
+                try:
+                    st = c.lstat()
+                    link = os.readlink(c) if (c.is_symlink() or os.path.isjunction(c)) else ""
+                except OSError as e:
+                    out[str(c.relative_to(p))] = f"unreadable: {e.strerror}"
+                    continue
+                # a directory's st_size on Windows changes with caching; only files' sizes count
+                size = "dir" if c.is_dir() and not link else st.st_size
+                out[str(c.relative_to(p))] = f"{size}|{st.st_mtime_ns}|{link}"
+        for e in errors:
+            out[f"<walk error> {e.filename}"] = e.strerror or str(e)
+        return out
+    return {".": "missing"}
+
+
+def _diff(a: dict, b: dict) -> list[str]:
+    return [f"{k}: {a.get(k, 'absent')} -> {b.get(k, 'absent')}"
+            for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
 
 
 def pytest_sessionstart(session):
@@ -58,9 +73,14 @@ def pytest_sessionstart(session):
 
 def pytest_sessionfinish(session, exitstatus):
     before = getattr(session.config, "_nak_guard", {})
-    changed = [p for p, fp in before.items() if _fingerprint(p) != fp]
-    if changed:
-        print("\nREAL AGENT PATHS CHANGED DURING TESTS:\n  " + "\n  ".join(map(str, changed)))
+    report = []
+    for p, fp in before.items():
+        diff = _diff(fp, _fingerprint(p))
+        if diff:
+            report.append(f"  {p}")
+            report += [f"      {d}" for d in diff[:20]] + ([f"      ... {len(diff) - 20} more"] if len(diff) > 20 else [])
+    if report:
+        print("\nREAL AGENT PATHS CHANGED DURING TESTS:\n" + "\n".join(report))
         session.exitstatus = 1
 
 
