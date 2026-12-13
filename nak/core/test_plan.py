@@ -57,6 +57,14 @@ def agent_side(home):
     return {k: v for k, v in snapshot(home).items() if not k.startswith(ours)}
 
 
+AGENTS = ("claude", "codex", "antigravity")
+NO_JUNCTIONS = {"antigravity"}          # targets.toml junctions = false
+
+
+def expected_kind(agent, mode):
+    return "copy" if mode == "junction" and agent in NO_JUNCTIONS else mode
+
+
 def skill_dirs(home):
     return {"claude": home / ".claude" / "skills", "codex": home / ".agents" / "skills",
             "antigravity": home / ".gemini" / "config" / "skills"}
@@ -126,9 +134,9 @@ def test_apply_then_plan_is_clean_then_undo_restores_the_home(fake_repo, fake_ho
     assert rec["status"] == "applied"
 
     src = fake_repo.resolve() / "core" / "kit-canary"
-    for d in skill_dirs(fake_home.resolve()).values():
+    for agent, d in skill_dirs(fake_home.resolve()).items():
         e = read_entry(d / "kit-canary", fake_repo)
-        assert e.kind == mode and e.owned
+        assert e.kind == expected_kind(agent, mode) and e.owned
         assert plan._same(e.target, src)
         assert (d / "kit-canary" / "SKILL.md").read_text() == (src / "SKILL.md").read_text()
 
@@ -265,7 +273,7 @@ def test_copy_is_refreshed_when_the_skill_changes_and_undo_brings_back_the_old_c
 def test_switching_from_copy_to_link(fake_repo, fake_home, link_kind):
     plan.apply(build("copy"))
     p = build(link_kind)
-    assert [s.action for s in p.steps] == ["update"] * 3
+    assert [s.action for s in p.steps] == ["update"] * sum(expected_kind(a, link_kind) != "copy" for a in AGENTS)
     plan.apply(p)
     assert read_entry(skill_dirs(fake_home)["claude"] / "kit-canary", fake_repo).kind == link_kind
     plan.undo()
@@ -292,6 +300,34 @@ def test_dangling_owned_link_is_removed(fake_repo, fake_home, link_kind):
     assert [(s.action, s.name) for s in p.steps] == [("remove", "gone")] * 3
     plan.apply(p)
     assert not os.path.lexists(skill_dirs(fake_home)["claude"] / "gone")
+
+
+# ---------------------------------------------------------------- per-agent junction opt-out
+
+def test_agent_that_skips_junctions_gets_a_copy(fake_repo, fake_home):
+    p = build("junction")
+    kinds = {s.agents: s.kind for s in p.steps}
+    assert kinds == {("claude",): "junction", ("codex",): "junction", ("antigravity",): "copy"}
+    assert all(s.source in p.hashes for s in p.steps if s.kind == "copy")
+    plan.apply(p)
+    assert build("junction").steps == []                      # stable: no flip-flopping
+
+
+@pytest.mark.parametrize("mode_", ["copy", "symlink"])
+def test_junction_opt_out_only_affects_junction_mode(fake_repo, fake_home, mode_):
+    st = load()
+    assert plan.folder_mode(st, ("antigravity",), mode_) == mode_
+    assert plan.folder_mode(st, ("claude", "antigravity"), "junction") == "copy"   # shared folder: strictest wins
+    assert plan.folder_mode(st, ("claude",), "junction") == "junction"
+
+
+def test_junctions_default_to_allowed(fake_repo, fake_home):
+    t = (fake_repo / "targets.toml").read_text()
+    (fake_repo / "targets.toml").write_text(t.replace("junctions    = false", "junctions    = true"))
+    assert {s.kind for s in build("junction").steps} == {"junction"}
+    kept = [l for l in t.splitlines() if not l.startswith("junctions")]
+    (fake_repo / "targets.toml").write_text(chr(10).join(kept))
+    assert {s.kind for s in build("junction").steps} == {"junction"}
 
 
 # ---------------------------------------------------------------- shared folders

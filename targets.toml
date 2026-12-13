@@ -21,6 +21,9 @@
 #   tools          neutral tool name -> the agent's tool name(s). A list means the
 #                  neutral tool needs all of them. An empty table means the agent
 #                  can't limit a role's tools (see tool_limits).
+#   junctions      false = the agent's skill discovery skips Windows directory junctions,
+#                  so where nak would make a junction it copies the skill instead
+#                  (default true)
 #   tool_limits    how a role's `tools:` is enforced: "allowlist" or "none"
 #   models         neutral model name -> value for the role's model field.
 #                  An empty table means roles always run on the session's model.
@@ -31,12 +34,19 @@
 # Sources checked 2026-12-12 against Claude Code 2.1.316, Codex CLI 0.153.4 and
 # Antigravity CLI 1.5.27. Agents move folders on upgrades; `nak doctor` re-checks.
 #
-# Verification status (2026-12-12):
-#   claude, antigravity: skills, agents, instructions + import, every tool name and
+# Verification status:
+#   claude, antigravity (2026-12-12): skills, agents, instructions + import, every tool name and
 #     the model names were tested live in the real global folders.
-#   codex: NOT tested live; its login had expired (401 invalid_refresh_token).
-#     Its values come from Codex's source and its local model list only.
-#   hooks and mcp paths: not tested for any agent yet (build-order items 10 and 14).
+#   codex (2026-12-13, 0.153.4): tested live with CODEX_HOME pointed at a scratch folder and
+#     project-scope .agents/skills: skills (copy and junction), agents/*.toml (spawned by
+#     agent_type, model applied, sandbox inherited from the parent), AGENTS.md (added on top
+#     of the built-in prompt; no @ import), models (both valid; strong is the default).
+#     ~/.agents/skills always resolves to the real profile (HOME/USERPROFILE are ignored).
+#     hooks.json is read and parsed, but no hook fired yet. `codex mcp add` writes
+#     [mcp_servers.<name>] to config.toml.
+#   junctions (2026-12-13): Claude Code and Codex discover skills through a junction;
+#     Antigravity's discovery skips them (see `junctions` below).
+#   hooks and mcp paths: not tested for claude or antigravity yet (build-order items 10 and 14).
 
 [claude]
 name         = "Claude Code"
@@ -56,11 +66,11 @@ models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
 [codex]
 name         = "Codex"
 cli          = "codex"
-skills       = "~/.agents/skills"             # $HOME/.agents/skills; older installs used ~/.codex/skills
+skills       = "~/.agents/skills"             # always the real user profile's .agents/skills; $CODEX_HOME/skills is also read
 agents       = "~/.codex/agents"
 agent_format = "toml"                         # name, description, developer_instructions (= role body), model
 settings     = "~/.codex/config.toml"
-hooks        = "~/.codex/hooks.json"
+hooks        = "~/.codex/hooks.json"          # parsed (errors reported); hooks firing not yet confirmed
 mcp          = "~/.codex/config.toml"         # [mcp_servers.<name>]
 instructions = "~/.codex/AGENTS.md"
 import       = "copy"                         # Codex AGENTS.md has no import syntax
@@ -74,6 +84,7 @@ cli          = "agy"
 skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI
 agents       = "~/.gemini/config/agents"
 agent_format = "md"                           # frontmatter also needs `subagent: true` and `mainAgent: false`
+junctions    = false                          # skill discovery skips junctions (tested 2026-12-13, CLI 1.5.27)
 settings     = "~/.gemini/config/config.json"
 hooks        = "~/.gemini/config/hooks.json"
 mcp          = "~/.gemini/config/mcp_config.json"

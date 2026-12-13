@@ -63,6 +63,8 @@ def _plan_text(p, repo: Path) -> str:
         if s.source and s.action != "conflict":
             line += f" -> {s.source.relative_to(repo).as_posix()}"
         line += f"  [{who}]"
+        if s.kind and s.kind != p.mode:
+            line += f"  ({s.kind})"
         if s.reason:
             line += f"  ({s.reason})"
         out.append(line)

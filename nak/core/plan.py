@@ -195,6 +195,7 @@ class Step:
     current: Entry
     source: Path | None = None      # the repo skill folder (create / update / conflict)
     reason: str = ""
+    kind: str = ""                  # what create / update makes: "symlink" | "junction" | "copy"
 
     @property
     def path(self) -> Path:
@@ -203,7 +204,7 @@ class Step:
     def to_dict(self) -> dict:
         return {"action": self.action, "agents": list(self.agents), "skill": self.name,
                 "path": str(self.path), "source": str(self.source) if self.source else None,
-                "current": self.current.to_dict(), "reason": self.reason}
+                "current": self.current.to_dict(), "reason": self.reason, "kind": self.kind}
 
 
 @dataclass
@@ -243,6 +244,14 @@ def _folders(st: State) -> dict[Path, tuple[tuple[str, ...], set[str]]]:
     return {f: (tuple(a), w) for f, (a, w) in out.items()}
 
 
+def folder_mode(st: State, agents: tuple[str, ...], mode: str) -> str:
+    """Junctions only where every agent reading the folder discovers skills through them.
+    targets.toml `junctions = false` marks an agent whose skill discovery skips junctions."""
+    if mode == "junction" and any(st.agents[a].config.get("junctions", True) is False for a in agents):
+        return "copy"
+    return mode
+
+
 def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
     """Read-only. Never writes to the agent folders, the repo or the state dir.
 
@@ -259,29 +268,30 @@ def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
         return hashes[src]
 
     for folder, (agents, wanted) in sorted(_folders(st).items()):
+        fmode = folder_mode(st, agents, mode)
         for name in sorted(wanted):
             src = st.skills[name].path
             cur = read_entry(folder / name, repo)
             if cur.kind == "missing":
-                steps.append(Step("create", folder, agents, name, cur, src))
+                steps.append(Step("create", folder, agents, name, cur, src, kind=fmode))
             elif not cur.owned:
                 why = "something not made by nak is already there" if cur.kind == "other" \
                     else f"a {cur.kind} to {cur.target}, outside this repo, is already there"
                 steps.append(Step("conflict", folder, agents, name, cur, src, why))
-            elif mode == "copy":
+            elif fmode == "copy":
                 if cur.kind != "copy":
-                    steps.append(Step("update", folder, agents, name, cur, src, f"{cur.kind} -> copy"))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"{cur.kind} -> copy", fmode))
                 elif not _same(cur.target, src):
-                    steps.append(Step("update", folder, agents, name, cur, src, "copied from another folder"))
+                    steps.append(Step("update", folder, agents, name, cur, src, "copied from another folder", fmode))
                 elif cur.hash != source_hash(src):
-                    steps.append(Step("update", folder, agents, name, cur, src, "the skill changed since it was copied"))
+                    steps.append(Step("update", folder, agents, name, cur, src, "the skill changed since it was copied", fmode))
                 else:
                     unchanged.append(Step("ok", folder, agents, name, cur, src))
             else:
                 if cur.kind == "copy":
-                    steps.append(Step("update", folder, agents, name, cur, src, f"copy -> {mode}"))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"copy -> {fmode}", fmode))
                 elif not _same(cur.target, src):
-                    steps.append(Step("update", folder, agents, name, cur, src, f"points at {cur.target}"))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"points at {cur.target}", fmode))
                 else:
                     unchanged.append(Step("ok", folder, agents, name, cur, src))
 
@@ -310,10 +320,9 @@ def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
 
     order = {"remove": 0, "update": 1, "create": 2, "conflict": 3}
     steps.sort(key=lambda s: (order[s.action], str(s.folder), s.name))
-    if mode == "copy":
-        for s in steps:
-            if s.action in ("create", "update"):
-                source_hash(s.source)
+    for s in steps:
+        if s.action in ("create", "update") and s.kind == "copy":
+            source_hash(s.source)
     return Plan(repo, mode, steps, unchanged, list(st.errors), hashes, orphans)
 
 
@@ -503,8 +512,8 @@ def _apply_step(s: Step, p: Plan, rec: dict):
         for d in reversed(missing):
             d.mkdir()
             _log(rec, {"op": "mkdir", "path": str(d)})
-        h = p.hashes.get(s.source) if p.mode == "copy" else None
-        _create(p.mode, s.source, s.path, h)
+        h = p.hashes.get(s.source) if s.kind == "copy" else None
+        _create(s.kind, s.source, s.path, h)
         after = read_entry(s.path, p.repo)
         _log(rec, {"op": "create", "path": str(s.path), "entry": after.to_dict()})
 
