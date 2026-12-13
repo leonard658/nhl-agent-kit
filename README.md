@@ -189,8 +189,9 @@ All three agents read the same `SKILL.md` format (the Agent Skills open standard
 **Rules:**
 
 - Link each skill folder, never a whole skills directory, so agents keep their own installs next to ours.
-- `nak` only removes links that point into this repo.
-- `--copy` mode copies instead of linking, for Windows without Developer Mode or tools that won't follow symlinks.
+- `nak` only changes or removes what it made: links (symlinks or junctions) that point into this repo, and copies carrying its `.nak-copy` marker. Anything else in an agent's folder is left alone; if it has the same name as a wanted skill, the plan shows a conflict and skips it.
+- Link modes: a symlink; on Windows without Developer Mode, a directory junction (same effect, no special rights); `--copy` as a last resort, or for tools that won't follow links. A copy holds a `.nak-copy` marker with its source and content hash, and is refreshed when the skill changes.
+- Agents that read the same folder (e.g. `~/.agents/skills`) share one link.
 
 **Writing skills:**
 
@@ -619,7 +620,7 @@ should_not_trigger:
 
 ## Backups and undo
 
-Before any write to an agent's own files (`settings.json`, `~/.claude.json`, `config.toml`, `mcp_config.json`, `hooks.json`), `nak` copies the file to `~/.local/state/nak/backups/<timestamp>/`. `nak undo` restores the last apply from the journal and these backups. Backups older than 30 days are pruned.
+Before any write to an agent's own files (`settings.json`, `~/.claude.json`, `config.toml`, `mcp_config.json`, `hooks.json`), `nak` copies the file to `~/.local/state/nak/backups/<timestamp>/`. Every apply holds a lock (`~/.local/state/nak/lock`) and writes a journal to `~/.local/state/nak/journal/<id>.json` after each step, so even an apply that stopped halfway can be undone. Copies it removes are moved into the backups folder rather than deleted. `nak undo` reverts the newest apply not yet undone (run it again to go further back), and refuses if anything it would touch changed since. Journals and backups older than 30 days are pruned.
 
 ---
 
@@ -640,7 +641,7 @@ A GitHub Actions workflow runs on every push and weekly:
 - `~/.claude/skills/synced/` is written by Claude Code itself (skills synced from the claude.ai account). `nak` must never link into, prune or rewrite it.
 - Skill and role names must be unique across every folder.
 - Agent-specific metadata (Codex's `agents/openai.yaml`, Claude-only frontmatter) should be ignored by other agents; verify per agent.
-- Symlinks on Windows need Developer Mode; otherwise `--copy`.
+- Symlinks on Windows need Developer Mode; without it `nak` uses directory junctions, and `--copy` as a last resort.
 - Settings files are shared with the agents; `nak` merges its keys only.
 - Agents move their folders on upgrades. CI catches it.
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals.

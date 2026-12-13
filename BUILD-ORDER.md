@@ -29,7 +29,10 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
    - [ ] Open question for step 10: a live test of `nak sync` into a fake home loses the agents' sign-in, which lives in the real home. Options: Claude's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME` (Antigravity unknown), or sync into the real home and `nak undo` after.
 6. [x] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set. Read-only; returns errors (stop a plan) and warnings instead of raising, except for a missing or broken `targets.toml`. 53 tests (counting parametrized cases); 16/16 planted bugs caught.
 7. [x] `profiles/default.txt` with just `kit-canary` (test input, not content).
-8. [ ] `nak/core/plan.py`: wanted links vs. current links → plan; apply with symlinks (copy fallback when Developer Mode is off), backups, journal, `undo`.
+8. [x] `nak/core/plan.py`: wanted links vs. current links → plan; apply, lock, journal, backups, `undo` (a stack). Link modes: symlink → junction (Windows without Developer Mode) → copy. Owns only links into the repo and marked copies; anything else is a conflict and left alone. 41 tests (each run in every mode the machine supports); 22/22 planted bugs caught.
+   - [ ] Symlink mode is untested on this machine (Developer Mode is off); it runs on macOS/Linux and in CI.
+   - [ ] Step 10 must confirm every agent follows a junction (Claude Code, Antigravity, Codex).
+   - [ ] `sync --prune` (links left in folders of agents dropped from `targets.toml`) needs a record of folders nak has written to; do it with step 9.
 9. [ ] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`.
 10. [ ] Phase 1 check: on this machine, `nak sync` → canary answers in Claude Code, Antigravity and Codex (after `codex login`); `nak undo` → it's gone.
 

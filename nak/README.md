@@ -25,7 +25,7 @@ nak/
 - **Merge, never overwrite** agent settings files; touch only keys `nak` owns.
 - **Never replace an agent's built-in system prompt.** Writers have no code path for Claude Code's `--system-prompt` / output styles or Codex's `instructions` / `model_instructions_file`. `audit` flags these keys in any config `nak` merges; `doctor` warns if one is set on the machine.
 - **Empty `instructions/global.md` = write nothing** to `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`. Existing files get only `nak`'s import line added or removed.
-- **Only remove what `nak` added** (links pointing into the repo, servers and hooks it recorded).
+- **Only remove what `nak` added** (links pointing into the repo, copies with its `.nak-copy` marker, servers and hooks it recorded).
 - **Every command supports `--json`.**
 
 ## Adding an agent
