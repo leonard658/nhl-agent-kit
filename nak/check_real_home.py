@@ -9,6 +9,10 @@
   4. Always runs nak undo, then checks no agent sees the skill any more and the agent
      skills folders match the snapshot taken before apply (names, link targets, contents).
 
+Signing in is optional: agents that aren't installed or signed in (per their `auth`
+command in targets.toml) are skipped, and the check passes if every agent it could run
+passed and at least one did. --require-all makes a skipped agent a failure.
+
 Writes to the real home (that is the point), but only what nak undo removes again.
 Agents keep their own sign-in; Codex runs with a scratch CODEX_HOME so ~/.codex isn't
 written. Exit code 0 only if every check passed.
@@ -26,6 +30,7 @@ from pathlib import Path
 from nak import liveproof
 from nak.core import ops, paths
 from nak.core import plan as planmod
+from nak.core import status as statusmod
 
 SKILL = "kit-canary"
 PROMPT = "run the kit canary check"
@@ -85,10 +90,10 @@ def prove(agent_id: str, folder: Path, cwd: Path, repo: Path, installed: bool, c
             ev = liveproof.codex(PROMPT, cwd, {**env, "CODEX_HOME": str(scratch)}, skill_md, folder)
         else:
             check.note(f"{agent_id}: no live proof written for this agent yet; skipped")
-            return
+            return False
     except liveproof.AgentMissing as e:
-        check(False, f"{agent_id}: can't run", e)            # phase 1 needs every agent
-        return
+        check(False, f"{agent_id}: can't run", e)
+        return False
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)       # holds a copy of the sign-in
@@ -100,7 +105,8 @@ def prove(agent_id: str, folder: Path, cwd: Path, repo: Path, installed: bool, c
         check(ev.triggered, f"{agent_id}: loaded {SKILL} from its skill folder",
               "" if ev.triggered else [n for n, _ in ev.tool_calls][:5])
         check(not touched, f"{agent_id}: no tool call touched the repo")
-        check(MARKER in ev.reply, f"{agent_id}: replied with the marker", ev.reply.strip()[:60])
+        return check(MARKER in ev.reply, f"{agent_id}: replied with the marker", ev.reply.strip()[:60]) \
+            and ev.triggered and not touched
     else:
         if ev.delivered is not None:
             check(not ev.delivered, f"{agent_id} after undo: {SKILL} no longer listed")
@@ -114,6 +120,8 @@ def main(argv=None) -> int:
     ap.add_argument("--yes", action="store_true", help="apply without asking")
     ap.add_argument("--no-pull", action="store_true", help="skip git pull")
     ap.add_argument("--logs", type=Path, default=None, help="where to save each agent's event stream")
+    ap.add_argument("--require-all", action="store_true",
+                    help="fail if any agent in targets.toml isn't installed and signed in")
     args = ap.parse_args(argv)
     check = Checks()
     logs = args.logs or Path(tempfile.mkdtemp(prefix="nak-check-logs-"))
@@ -126,6 +134,18 @@ def main(argv=None) -> int:
 
     st, p = ops.make_plan()
     folders = {a.id: a.skills for a in st.agents.values()}
+    found = statusmod.all_status(st.agents)
+    ready = {a: f for a, f in folders.items() if found[a].signed_in}
+    for a, s in found.items():
+        if s.signed_in:
+            print(f"agent {a}: signed in ({s.detail})")
+        elif args.require_all:
+            check(False, f"{a}: {s.state}", s.detail)
+        else:
+            check.note(f"{a}: {s.state}, skipped ({s.detail}). Signing in is optional.")
+    if not ready:
+        check(False, "at least one agent is installed and signed in", {a: s.state for a, s in found.items()})
+        return 1
     only_canary = all(s.action == "create" and s.name == SKILL for s in p.steps)
     if not check(not p.errors and p.steps and only_canary and not p.conflicts,
                  f"plan only adds {SKILL}",
@@ -160,14 +180,14 @@ def main(argv=None) -> int:
 
         with tempfile.TemporaryDirectory(prefix="nak-check-") as t:
             cwd = Path(t)
-            for agent_id, folder in folders.items():
-                prove(agent_id, folder, cwd, st.repo, True, check, logs)
+            proven = [a for a, folder in ready.items() if prove(a, folder, cwd, st.repo, True, check, logs)]
+            check(len(proven) >= 1, "at least one agent loaded the skill", proven)
             ops.undo()
             applied = False
             check(True, "nak undo")
             for s in p.steps:
                 check(not os.path.lexists(s.path), f"{s.path} gone after undo")
-            for agent_id, folder in folders.items():
+            for agent_id, folder in ready.items():
                 prove(agent_id, folder, cwd, st.repo, False, check, logs)
     finally:
         if applied:

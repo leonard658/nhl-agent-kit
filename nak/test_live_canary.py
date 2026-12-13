@@ -25,6 +25,8 @@ import yaml
 
 from nak import liveproof
 from nak.conftest import REAL_HOME
+from nak.core import state as statemod
+from nak.core import status as statusmod
 
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / "core" / "kit-canary"
@@ -39,6 +41,19 @@ CASES = [(agent, kind, prompt, True)
          for kind in ("should_trigger", "should_not_trigger")
          for prompt in _tests[kind]]
 CASES += [(agent, "control_no_skill", _tests["should_trigger"][0], False) for agent in FOLDER]
+
+
+_signed_in: dict = {}
+
+
+def require_signed_in(agent: str, env: dict):
+    """Signing in is optional: an agent that isn't installed or signed in is skipped."""
+    if agent not in _signed_in:
+        agents = statemod.load_agents(REPO)
+        _signed_in[agent] = statusmod.agent_status(agents[agent], env)
+    s = _signed_in[agent]
+    if not s.signed_in:
+        pytest.skip(f"{agent}: {s.state} ({s.detail})")
 
 
 def install_with_nak(project: Path, env: dict, agent: str):
@@ -79,6 +94,7 @@ def test_canary(agent, kind, prompt, installed, tmp_path, real_env):
     project = tmp_path / "project"
     project.mkdir()
     env = liveproof.agent_env(real_env, project, REPO)
+    require_signed_in(agent, env)
     if installed:
         install_with_nak(project, env, agent)
     ev = run(agent, prompt, project, env, installed)
