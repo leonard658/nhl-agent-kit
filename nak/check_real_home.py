@@ -1,0 +1,187 @@
+"""The phase 1 check on a real machine: python -m nak.check_real_home
+
+  1. git pull, then plan. Refuses unless the plan only creates kit-canary (nothing else
+     changes, no conflicts), so it can't disturb anything already there.
+  2. Shows the plan and asks (or --yes), then applies it.
+  3. Asks each installed agent for the kit canary check from an empty temp folder and
+     proves from its event stream that the skill came from its user-scope folder
+     (rules in nak/liveproof.py).
+  4. Always runs nak undo, then checks no agent sees the skill any more and the agent
+     skills folders match the snapshot taken before apply (names, link targets, contents).
+
+Writes to the real home (that is the point), but only what nak undo removes again.
+Agents keep their own sign-in; Codex runs with a scratch CODEX_HOME so ~/.codex isn't
+written. Exit code 0 only if every check passed.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+from nak import liveproof
+from nak.core import ops, paths
+from nak.core import plan as planmod
+
+SKILL = "kit-canary"
+PROMPT = "run the kit canary check"
+MARKER = "KIT-CANARY-OK kit-canary v1"
+
+
+class Checks:
+    def __init__(self):
+        self.failures = 0
+
+    def __call__(self, ok: bool, label: str, detail="") -> bool:
+        self.failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'} {label}" + (f"  [{detail}]" if detail != "" else ""), flush=True)
+        return ok
+
+    def note(self, label: str):
+        print(f"NOTE {label}", flush=True)
+
+
+def snapshot(folder: Path) -> dict[str, str]:
+    """Names, link targets and file contents under folder (not mtimes or folder sizes, which
+    change when an entry is added and removed again)."""
+    if not os.path.lexists(folder):
+        return {".": "missing"}
+    out = {}
+    for root, dirs, files in os.walk(folder):
+        keep = []
+        for n in sorted(dirs + files):
+            c = Path(root, n)
+            rel = str(c.relative_to(folder))
+            if c.is_symlink() or os.path.isjunction(c):
+                out[rel] = "link:" + os.readlink(c)
+            elif c.is_dir():
+                out[rel] = "dir"
+                keep.append(n)
+            else:
+                try:
+                    out[rel] = "file:" + hashlib.sha256(c.read_bytes()).hexdigest()
+                except OSError as e:
+                    out[rel] = f"unreadable:{e.strerror}"
+        dirs[:] = [d for d in dirs if d in keep]
+    return out
+
+
+def prove(agent_id: str, folder: Path, cwd: Path, repo: Path, installed: bool, check: Checks, logs: Path):
+    env = liveproof.agent_env(dict(os.environ), cwd, repo)
+    skill_md = folder / SKILL / "SKILL.md"
+    tag = f"{agent_id}-{'on' if installed else 'off'}"
+    scratch = None
+    try:
+        if agent_id == "claude":
+            ev = liveproof.claude(PROMPT, cwd, env)
+        elif agent_id == "antigravity":
+            ev = liveproof.antigravity(PROMPT, cwd, env, skill_md)
+        elif agent_id == "codex":
+            scratch = liveproof.codex_home(paths.home() / ".codex", Path(tempfile.mkdtemp(prefix="nak-codex-home-")))
+            ev = liveproof.codex(PROMPT, cwd, {**env, "CODEX_HOME": str(scratch)}, skill_md, folder)
+        else:
+            check.note(f"{agent_id}: no live proof written for this agent yet; skipped")
+            return
+    except liveproof.AgentMissing as e:
+        check(False, f"{agent_id}: can't run", e)            # phase 1 needs every agent
+        return
+    finally:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)       # holds a copy of the sign-in
+    (logs / f"{tag}.jsonl").write_text(ev.raw, encoding="utf-8")
+    touched = any(liveproof.mentions_repo(args, repo) for _, args in ev.tool_calls)
+    if installed:
+        if ev.delivered is not None:
+            check(ev.delivered, f"{agent_id}: lists {SKILL} from {folder}")
+        check(ev.triggered, f"{agent_id}: loaded {SKILL} from its skill folder",
+              "" if ev.triggered else [n for n, _ in ev.tool_calls][:5])
+        check(not touched, f"{agent_id}: no tool call touched the repo")
+        check(MARKER in ev.reply, f"{agent_id}: replied with the marker", ev.reply.strip()[:60])
+    else:
+        if ev.delivered is not None:
+            check(not ev.delivered, f"{agent_id} after undo: {SKILL} no longer listed")
+        check(not ev.triggered, f"{agent_id} after undo: didn't load {SKILL} from a skill folder")
+        if MARKER in ev.reply:
+            check(touched, f"{agent_id} after undo: printed the marker only by reading the repo itself")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m nak.check_real_home", description=__doc__.split("\n")[0])
+    ap.add_argument("--yes", action="store_true", help="apply without asking")
+    ap.add_argument("--no-pull", action="store_true", help="skip git pull")
+    ap.add_argument("--logs", type=Path, default=None, help="where to save each agent's event stream")
+    args = ap.parse_args(argv)
+    check = Checks()
+    logs = args.logs or Path(tempfile.mkdtemp(prefix="nak-check-logs-"))
+    logs.mkdir(parents=True, exist_ok=True)
+
+    repo = paths.repo_root()
+    if not args.no_pull:
+        pull = ops.git_pull(repo)
+        print(f"git: {pull['note'] or 'up to date'}")
+
+    st, p = ops.make_plan()
+    folders = {a.id: a.skills for a in st.agents.values()}
+    only_canary = all(s.action == "create" and s.name == SKILL for s in p.steps)
+    if not check(not p.errors and p.steps and only_canary and not p.conflicts,
+                 f"plan only adds {SKILL}",
+                 [f"{s.action} {s.name} {s.path}" for s in p.steps if not (s.action == "create" and s.name == SKILL)]
+                 or [e.message for e in p.errors] or ("nothing to do; is it installed already?" if not p.steps else "")):
+        print("Refusing to apply. Fix the above (or `nak undo` an earlier apply) and run again.")
+        return 1
+
+    from nak.cli import _plan_text
+    print(_plan_text(p, st.repo))
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("Not applying without confirmation; run again with --yes.")
+            return 1
+        try:
+            answer = input(f"Apply {len(p.changes)} change(s) to the real home? [y/N] ")
+        except EOFError:                 # Windows reports the NUL device as a terminal
+            answer = ""
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Cancelled; nothing changed.")
+            return 1
+
+    before = {f: snapshot(f) for f in set(folders.values())}
+    applied = False
+    try:
+        ops.apply(p)
+        applied = True
+        check(True, "nak apply")
+        for s in p.steps:
+            e = planmod.read_entry(s.path, st.repo)
+            check(e.owned and e.kind == s.kind, f"{','.join(s.agents)}: {s.path} is a {e.kind}", s.kind)
+
+        with tempfile.TemporaryDirectory(prefix="nak-check-") as t:
+            cwd = Path(t)
+            for agent_id, folder in folders.items():
+                prove(agent_id, folder, cwd, st.repo, True, check, logs)
+            ops.undo()
+            applied = False
+            check(True, "nak undo")
+            for s in p.steps:
+                check(not os.path.lexists(s.path), f"{s.path} gone after undo")
+            for agent_id, folder in folders.items():
+                prove(agent_id, folder, cwd, st.repo, False, check, logs)
+    finally:
+        if applied:
+            ops.undo()
+            print("Undid the apply after an error.")
+
+    for f, snap in before.items():
+        check(snapshot(f) == snap, f"{f} identical to before")
+    _, again = ops.make_plan()
+    check(len(again.steps) == len(p.steps), "plan after undo is the same as before apply")
+    print(f"Logs: {logs}")
+    print(f"FAILURES: {check.failures}")
+    return 1 if check.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
