@@ -20,11 +20,13 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
 
 *Done when* `nak sync` makes `kit-canary` appear in all three agents and `nak undo` removes it again.
 
-4. [ ] Package skeleton: `pyproject.toml`, the `nak` command, `nak/cli.py` with `--json` on every command. Standard library only at runtime (`tomllib`, `argparse`).
-5. [ ] Test setup, before any feature:
-   - `NAK_HOME` (or `--home`) replaces `~` everywhere, so no test touches the real `~/.claude`, `~/.codex` or `~/.gemini`.
+4. [x] Package skeleton: `pyproject.toml`, the `nak` command, `nak/cli.py` with `--json` on every command. Standard library only at runtime (`tomllib`, `argparse`). Every command from the README CLI reference parses and exits 3 ("not built yet") until it's built.
+5. [x] Test setup, before any feature (34 fast tests pass, and 12/12 planted bugs are caught. Live: 10/10 in Claude Code and Antigravity, including the no-skill controls. Codex isn't wired up yet):
+   - `NAK_HOME` (or `--home`) replaces `~` everywhere, so no test touches the real `~/.claude`, `~/.codex` or `~/.gemini`. A session guard fails the run if any real agent path changes (checked: a planted write failed the run).
    - Fast tests (pytest): fixtures build a fake repo and a fake home; check plans, writes and undo.
    - Live tests (opt-in, `pytest -m live`): run the real agent CLIs and use `kit-canary` to prove a skill actually loads.
+   - [ ] Add Codex to `test_live_canary.py` after `codex login`. First inspect `codex exec --json` output for evidence that a skill loaded, such as a read of the installed `SKILL.md`, since it has a shell and can find the repo.
+   - [ ] Open question for step 10: a live test of `nak sync` into a fake home loses the agents' sign-in, which lives in the real home. Options: Claude's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME` (Antigravity unknown), or sync into the real home and `nak undo` after.
 6. [ ] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set.
 7. [ ] `profiles/default.txt` with just `kit-canary` (test input, not content).
 8. [ ] `nak/core/plan.py`: wanted links vs. current links → plan; apply with symlinks (copy fallback when Developer Mode is off), backups, journal, `undo`.

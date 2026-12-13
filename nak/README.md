@@ -34,4 +34,27 @@ Add a module in `core/writers/` implementing links, settings merge, roles and ho
 
 ## Development
 
-`pipx install -e .` from the repo root. Tests live next to the code they test.
+Install for daily use with `pipx install -e .` from the repo root. For development, use a project venv:
+
+```
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[test]"     # .venv/bin/python on macOS/Linux
+.venv/Scripts/python -m pytest                       # fast tests only
+.venv/Scripts/python -m pytest -m live               # also run the real agents
+```
+
+Runtime uses the standard library only. Tests live next to the code they test (`nak/core/test_paths.py` tests `nak/core/paths.py`).
+
+**Every path goes through `nak/core/paths.py`.** `NAK_HOME` (or `--home`) replaces `~`, and `NAK_REPO` (or `--repo`) points at another checkout. Never call `Path.home()` or `expanduser()` anywhere else, or the test isolation below breaks.
+
+**Tests can't touch the real agent folders.** `nak/conftest.py` gives every test a fake home (`NAK_HOME`, `HOME` and `USERPROFILE` all point into a temp folder). As a second guard, it fingerprints every real path named in `targets.toml` before the run, recursively: names, sizes, modification times, symlink targets and file hashes. It fails the run if any of them changed. Fixtures: `fake_home`, `fake_repo` (real `targets.toml`, `kit-canary`, empty `global.md`, `profiles/default.txt`), `nak` (runs the CLI in-process), `real_env`.
+
+**Live tests** (`@pytest.mark.live`, skipped by default) run the real agent CLIs with the real environment, because agents keep their sign-in in the real home. `test_live_canary.py` puts `kit-canary` in each agent's project-scope skill folder inside a temp project and runs its `tests.yaml`. A missing CLI skips; a signed-out agent fails with its own error.
+
+A live test never trusts the reply alone. An agent with a shell can search the disk, find this repo and read the skill file itself; Claude Code did exactly that with no skill installed. Each case reads the agent's own event stream (`--output-format stream-json`) and requires evidence that the skill came from its skill folder:
+- **Claude Code** gets only the `Skill` tool (`--tools Skill --strict-mcp-config`). Its init event must list the skill, and a `Skill` call must name it.
+- **Antigravity** can't be limited to certain tools, so it must `read_file` the installed copy of `SKILL.md`, and no tool call may touch this repo.
+
+Every agent also runs a control with no skill installed, which must not trigger. Agents get an empty stdin, because Antigravity waits for input otherwise.
+
+**CLI contract.** Exit codes: 0 ok, 1 error, 2 bad usage, 3 command not built yet. With `--json`, output is `{"ok": true, "command": ..., "data": ...}` or `{"ok": false, "command": ..., "error": {"code": ..., "message": ...}}`. Global options work before or after the command.
