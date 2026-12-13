@@ -114,6 +114,22 @@ def cmd_list(args):
     return Result(d, text)
 
 
+def cmd_agents(args):
+    from nak.core import ops
+    d = ops.agents()
+    if not args.json:
+        _problems_text(d["problems"])
+    rows = [(r["id"], r["state"], f"{r['linked']}/{r['active']}", _tilde(r["skills_folder"]), r["detail"])
+            for r in d["agents"]]
+    heads = ("AGENT", "STATUS", "LINKED", "SKILLS FOLDER", "DETAIL")
+    w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+    fmt = "  ".join(f"{{:<{x}}}" for x in w)
+    lines = [fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows]
+    if any(r["state"] != "signed in" for r in d["agents"]):
+        lines.append("Signing in is optional; skills are linked for every agent either way.")
+    return Result(d, "\n".join(lines))
+
+
 def cmd_show(args):
     from nak.core import ops
     d = ops.show(args.skill)
@@ -200,7 +216,7 @@ def cmd_disable(args):
     return _toggle(args, False)
 
 
-BUILT = {"list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
+BUILT = {"agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable}
 
 
@@ -229,6 +245,7 @@ COMMANDS = {
                     g := p.add_mutually_exclusive_group(),
                     [g.add_argument(f"--{f}", action="store_true") for f in ("enabled", "library", "builtin", "deprecated")])),
     "show":      ("Print a skill's SKILL.md", lambda p: p.add_argument("skill")),
+    "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
     "enable":    ("Add a skill to the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "disable":   ("Remove a skill from the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "profile":   ("Switch the active set", lambda p: p.add_argument("name")),

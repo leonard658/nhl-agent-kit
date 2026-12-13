@@ -57,6 +57,25 @@ def show(name: str) -> dict:
             "text": (s.path / "SKILL.md").read_text(encoding="utf-8")}
 
 
+# ---------------------------------------------------------------- agents
+
+def agents() -> dict:
+    """Each agent: installed, signed in, its skills folder, how many skills should be linked
+    there and how many nak has linked. Sign-in is optional; nak links skills either way."""
+    from nak.core import status as statusmod
+    st = load()
+    found = statusmod.all_status(st.agents)
+    rows = []
+    for a, agent in st.agents.items():
+        folder = agent.skills
+        linked = 0
+        if folder.is_dir():
+            linked = sum(1 for c in folder.iterdir() if planmod.read_entry(c, st.repo).owned)
+        rows.append({**found[a].to_dict(), "skills_folder": str(folder),
+                     "active": len(st.active[a]), "linked": linked})
+    return {"agents": rows, "problems": _problems(st)}
+
+
 # ---------------------------------------------------------------- plan / apply / undo
 
 def make_plan(mode: str = "auto", prune: bool = False) -> tuple[State, Plan]:

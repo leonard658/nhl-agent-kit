@@ -7,6 +7,8 @@
 # Keys (paths start with ~ and use forward slashes on every OS):
 #   name           display name
 #   cli            command that runs the agent (used by `nak test`, `nak run`, `nak doctor`)
+#   auth           command that reports sign-in without calling a model: exit 0 = signed in,
+#                  anything else = not (`nak agents`, the TUI's Agents tab, the live checks)
 #   skills         folder that receives one symlink per active skill
 #   agents         folder for roles (custom agents / subagents)
 #   agent_format   "md"   = link roles/<name>.md as-is (YAML frontmatter + body)
@@ -51,6 +53,7 @@
 [claude]
 name         = "Claude Code"
 cli          = "claude"
+auth         = "claude auth status --text"    # exit 1 + "Not logged in" when signed out
 skills       = "~/.claude/skills"
 agents       = "~/.claude/agents"
 agent_format = "md"
@@ -66,6 +69,7 @@ models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
 [codex]
 name         = "Codex"
 cli          = "codex"
+auth         = "codex login status"           # "Logged in using ChatGPT" / "Not logged in" (exit 1)
 skills       = "~/.agents/skills"             # always the real user profile's .agents/skills; $CODEX_HOME/skills is also read
 agents       = "~/.codex/agents"
 agent_format = "toml"                         # name, description, developer_instructions (= role body), model
@@ -81,6 +85,7 @@ models       = { fast = "gpt-5.6-luna", strong = "gpt-6-astra", inherit = "" }  
 [antigravity]
 name         = "Antigravity"
 cli          = "agy"
+auth         = "agy login --status"           # "Signed in as <email> (Google OAuth)"; exit 1 when signed out
 skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI
 agents       = "~/.gemini/config/agents"
 agent_format = "md"                           # frontmatter also needs `subagent: true` and `mainAgent: false`
