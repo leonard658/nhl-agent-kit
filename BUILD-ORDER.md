@@ -40,6 +40,11 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
    - [ ] Second machine (another Windows PC): paste the README's "New machine setup" prompt into an agent there; it clones, installs, and runs `nak-check-real-home`. Later also a Linux VPS or Mac, which will exercise symlink mode.
    - [ ] Codex hooks are parsed but didn't fire in a test (phase 6).
 
+### Added after the phase 1 check
+
+11. [x] Signing in is optional, and sign-in status is visible. Each agent's `auth` command in `targets.toml` (no model call; exit 0 = signed in). `nak/core/status.py` + `ops.agents()` + `nak agents`: installed / signed in / signed out / unknown, skills linked out of active. `nak-check-real-home` and the live tests skip agents that aren't installed or signed in (`--require-all` to insist). 12 tests; 10/10 planted bugs caught.
+    - [ ] Phase 3: the TUI's Agents tab shows `ops.agents()` (designed in README "Interface").
+
 ## Later: library content (after phase 1)
 
 - `core/help/`, `core/kit/`, 5–10 always-on core skills, a few library skills

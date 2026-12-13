@@ -50,14 +50,13 @@ A small Python tool, `nak`, connects the repo to each agent. It links skills int
 
 ## New machine setup
 
-Works on Windows, macOS and Linux. You need git, Python 3.12 or newer, and at least one agent (Claude Code, Codex, Antigravity) installed and signed in. Then paste this prompt into any of them:
+Works on Windows, macOS and Linux. You need git, Python 3.12 or newer, and at least one agent (Claude Code, Codex, Antigravity) installed and signed in to paste the prompt into. Signing in to the others is optional: nak links skills for every agent either way, and `nak agents` shows which are signed in.
 
 ```text
 Set up nhl-agent-kit on this machine. Work step by step and show me each command's output.
 
-1. Check the prerequisites: git, Python 3.12 or newer, and which agent CLIs are installed
-   (claude, codex, agy). For each agent CLI found, check it's signed in (for Codex:
-   `codex login status`). Tell me what's missing and stop if Python is older than 3.12.
+1. Check the prerequisites: git and Python 3.12 or newer. Stop if Python is older
+   than 3.12. Which agents are installed and signed in is checked in step 3.
 2. Clone https://github.com/leonard658/nhl-agent-kit into ~/nhl-agent-kit (on Windows,
    %USERPROFILE%\nhl-agent-kit). If it's already there, run `git pull` in it instead.
 3. Install the nak CLI from that folder:
@@ -66,15 +65,16 @@ Set up nhl-agent-kit on this machine. Work step by step and show me each command
    - Otherwise make a venv in the repo: `python -m venv .venv`, then
      `.venv/Scripts/python -m pip install -e .` (`.venv/bin/python` on macOS/Linux),
      and use `.venv/Scripts/nak` / `.venv/bin/nak` for every nak command below.
-   Confirm with `nak --version`.
+   Confirm with `nak --version`, then run `nak agents` and show me which agents are
+   installed and signed in. Signing in is optional; ask me whether I want to sign in to
+   any that aren't (`claude auth login`, `codex login`, `agy login`) before going on.
 4. Run the phase 1 check: `nak-check-real-home`. It pulls, shows a plan that only adds
    the kit-canary test skill, asks before applying, proves each agent loads it from its
    own skills folder, then undoes everything and confirms the folders are unchanged.
-   Answer its question only after showing me the plan. Report every FAIL line. Every
-   agent in targets.toml must be installed and signed in for it to pass; a missing
-   one is reported as a FAIL, which is fine if I don't use that agent here.
+   Answer its question only after showing me the plan. Report every FAIL line. Agents
+   that aren't installed or signed in are skipped (NOTE lines), not failed.
 5. Run `nak plan` and show me the output. Only after I approve, run `nak apply`.
-6. Finish with a summary: agents found, skills linked per agent (`nak list`), the
+6. Finish with a summary: `nak agents` (installed, signed in, skills linked), the
    check's result, and anything left to do.
 
 Rules: never edit files inside ~/nhl-agent-kit, and never edit the agents' own folders
@@ -184,7 +184,9 @@ Neutral tool names: `read`, `grep`, `glob`, `edit`, `write`, `shell`, `web`. Neu
 
 **What each agent can enforce on a role differs.** Claude Code and Antigravity take a tool allowlist. Codex roles can only set the model and instructions; the sandbox and approvals come from the parent session, so a Codex role's `tools:` can't be enforced (`tool_limits = "none"`). Antigravity agent files have no model field, so roles there run on the session's model, and they need `subagent: true` and `mainAgent: false` in the frontmatter.
 
-**Adding an agent:** find its folders in its docs, add a section to `targets.toml`, create `agents/<name>/` only if it needs skills of its own, add a `[<name>]` section to `builtins.toml` if it has built-ins worth controlling, then run `nak sync`.
+**Signing in is optional.** nak links skills for every agent in `targets.toml` whether or not it's installed or signed in. Each agent's `auth` command in `targets.toml` reports sign-in without calling a model, and `nak agents` (and the TUI's Agents tab) shows which agents are installed and signed in. Checks and tests that run agents skip the ones that aren't.
+
+**Adding an agent:** find its folders in its docs, add a section to `targets.toml` (including its `auth` command), create `agents/<name>/` only if it needs skills of its own, add a `[<name>]` section to `builtins.toml` if it has built-ins worth controlling, then run `nak sync`.
 
 **Removing an agent:** `nak deprecate --agent <name>` moves `agents/<name>/` into `deprecated/` and drops the agent from `targets.toml`. `nak sync --prune` removes the links `nak` created for it and nothing else.
 
@@ -568,6 +570,7 @@ nak/
 
 | Tab | What it does |
 | --- | --- |
+| Agents | Each agent: installed, signed in or not (from its `auth` command in `targets.toml`), skills linked; sign-in is optional |
 | Skills | Skills × agents grid; toggle, preview `SKILL.md`, fuzzy search, test results |
 | Roles | Custom agents, which agents get them, their tools and skills |
 | Hooks | Hooks × agents, on/off, full commands |
@@ -602,6 +605,7 @@ nak/
 | `nak undo` | Revert the last apply |
 | `nak list [--enabled \| --library \| --builtin \| --deprecated]` | Everything with source, scope and status |
 | `nak show <skill>` | Print a skill's `SKILL.md` |
+| `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
 | `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
 | `nak profile <name>` | Switch the active set |
 | `nak run <agent> --profile <name>` | Launch an agent with a profile for that session |

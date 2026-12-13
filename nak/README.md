@@ -8,6 +8,7 @@ The `nak` tool: a Python package with one core and two front-ends, a CLI and a t
 nak/
 ├── core/
 │   ├── state.py      # reads repo + agent folders + settings → one in-memory model
+│   ├── status.py     # which agents are installed and signed in (each agent's `auth` command)
 │   ├── ops.py        # enable, disable, profile, sync, update, deprecate, mcp, plugins
 │   ├── plan.py       # builds the pending plan; apply, lock file, change journal, undo
 │   ├── audit.py      # security checks (hidden Unicode, scripts, network, hooks, hashes)
@@ -60,6 +61,8 @@ For every agent, no tool call may name this repo, in any slash style. Every agen
 
 `codex exec` on Windows can stay alive after the turn ends (a leftover background command), and killing the `codex.cmd` launcher doesn't end `codex.exe`. The test reads events on a thread, stops at `turn.completed`, enforces its time limit even if Codex prints nothing, and kills the whole process tree (`taskkill /T /F`).
 
-**Real-home check.** `nak-check-real-home` (or `python -m nak.check_real_home`) is the phase 1 check for a real machine: it pulls, refuses unless the plan only adds `kit-canary`, shows the plan and asks, applies, proves each agent loads the skill from its user-scope folder (same rules as the live tests, in `nak/liveproof.py`), always undoes, and confirms the agents' skills folders match the snapshot taken before. An agent whose CLI is missing or signed out counts as a failure. `--yes` skips the question, `--no-pull` skips `git pull`, `--logs <dir>` keeps each agent's event stream.
+**Real-home check.** `nak-check-real-home` (or `python -m nak.check_real_home`) is the phase 1 check for a real machine: it pulls, refuses unless the plan only adds `kit-canary`, shows the plan and asks, applies, proves each agent loads the skill from its user-scope folder (same rules as the live tests, in `nak/liveproof.py`), always undoes, and confirms the agents' skills folders match the snapshot taken before. Signing in is optional: agents that aren't installed or signed in are skipped (NOTE lines), and the check passes if every agent it ran passed and at least one did; `--require-all` makes a skipped agent a failure. `--yes` skips the question, `--no-pull` skips `git pull`, `--logs <dir>` keeps each agent's event stream. The live tests skip signed-out agents the same way.
+
+**Sign-in status.** `nak/core/status.py` runs each agent's `auth` command from `targets.toml` (no model call; exit 0 = signed in) in parallel, with a 20 s limit; a CLI that isn't on PATH is "not installed", an auth check that doesn't answer is "unknown". `nak agents` shows it, and the TUI's Agents tab will use the same `ops.agents()`.
 
 **CLI contract.** Exit codes: 0 ok, 1 error, 2 bad usage, 3 command not built yet. With `--json`, output is `{"ok": true, "command": ..., "data": ...}` or `{"ok": false, "command": ..., "error": {"code": ..., "message": ...}}`. Global options work before or after the command. Core raises `CoreError(code, message)` (`nak/core/errors.py`); the CLI turns it into exit 1. Commands call `nak/core/ops.py` only and format its result: `--json` prints the data, otherwise a short text form. Warnings go to stderr.
