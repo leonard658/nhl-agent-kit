@@ -138,7 +138,7 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 | `patches/` | me | me | Reapplied after each update |
 | `deprecated/` | me | `nak deprecate` / `nak restore` | Never linked |
 | `profiles/` | me | me or `nak profile` | One skill name per line |
-| Per-machine state | me | `nak` | `~/.config/nak/enabled`, not committed |
+| Per-machine state | me | `nak` | `~/.config/nak/profile` and `~/.config/nak/enabled`, not committed (format in `profiles/README.md`) |
 
 ---
 

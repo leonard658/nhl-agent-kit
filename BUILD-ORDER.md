@@ -27,8 +27,8 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
    - Live tests (opt-in, `pytest -m live`): run the real agent CLIs and use `kit-canary` to prove a skill actually loads.
    - [ ] Add Codex to `test_live_canary.py` after `codex login`. First inspect `codex exec --json` output for evidence that a skill loaded, such as a read of the installed `SKILL.md`, since it has a shell and can find the repo.
    - [ ] Open question for step 10: a live test of `nak sync` into a fake home loses the agents' sign-in, which lives in the real home. Options: Claude's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME` (Antigravity unknown), or sync into the real home and `nak undo` after.
-6. [ ] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set.
-7. [ ] `profiles/default.txt` with just `kit-canary` (test input, not content).
+6. [x] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set. Read-only; returns errors (stop a plan) and warnings instead of raising, except for a missing or broken `targets.toml`. 53 tests (counting parametrized cases); 16/16 planted bugs caught.
+7. [x] `profiles/default.txt` with just `kit-canary` (test input, not content).
 8. [ ] `nak/core/plan.py`: wanted links vs. current links → plan; apply with symlinks (copy fallback when Developer Mode is off), backups, journal, `undo`.
 9. [ ] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`.
 10. [ ] Phase 1 check: on this machine, `nak sync` → canary answers in Claude Code, Antigravity and Codex (after `codex login`); `nak undo` → it's gone.
