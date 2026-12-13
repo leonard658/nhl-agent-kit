@@ -1,6 +1,6 @@
 # Build order (temporary)
 
-Working checklist for building `nak` (README Roadmap phase 1) and the test setup around it. Library content (real skills, roles, hooks, settings) waits until the framework works; `kit-canary` is the only skill until then. Delete this file once phase 1 is done.
+Working checklist for building the whole `nak` framework (README Roadmap phases 1–8) before any library content. Real skills, roles, hooks and settings wait until the framework is done. Every phase is built and proven with small **test fixtures** in the style of `kit-canary` (named `kit-*`, narrow descriptions, marked as fixtures), never real content. Delete this file once the framework is done.
 
 ## Before starting
 
@@ -45,9 +45,48 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
 11. [x] Signing in is optional, and sign-in status is visible. Each agent's `auth` command in `targets.toml` (no model call; exit 0 = signed in). `nak/core/status.py` + `ops.agents()` + `nak agents`: installed / signed in / signed out / unknown, skills linked out of active. `nak-check-real-home` and the live tests skip agents that aren't installed or signed in (`--require-all` to insist). 12 tests; 10/10 planted bugs caught.
     - [ ] Phase 3: the TUI's Agents tab shows `ops.agents()` (designed in README "Interface").
 
-## Later: library content (after phase 1)
+## Next: the rest of the framework (Roadmap phases 2–8)
 
-- `core/help/`, `core/kit/`, 5–10 always-on core skills, a few library skills
+Each phase follows the same pattern as phase 1: fast tests in a fake home, mutation checks, and a live proof in the real agents where the feature reaches them. Fixtures only.
+
+**Phase 2: context control.** *Done when* an agent finds and follows a library skill through `help` without it being linked.
+- [ ] `nak profile <name>` (writes `~/.config/nak/profile`, shows the resulting plan) and `nak list` showing the current profile.
+- [ ] `nak run <agent> --profile <name>`: per-session where the agent supports it (Codex `--profile`), otherwise switch globally.
+- [ ] `core/help/SKILL.md`: the always-on catalog skill (framework machinery, not content): tells the agent to run `nak list --library` and `nak show <skill>`.
+- [ ] Fixture: `kit-library-canary`, a library-only skill; live proof that each agent finds it through `help` and follows it, with nothing linked.
+
+**Phase 3: TUI.** *Done when* a skill toggled in the TUI (also over SSH) appears in that machine's agent.
+- [ ] Decide the dependency: Textual as an optional extra (`nak[tui]`) so the core CLI stays standard-library only.
+- [ ] Tabs, all on `core.ops`: Agents (installed / signed in / linked), Skills (skills × agents grid, toggle), Profiles, History (journal + undo). Pending plan shown before `a` applies.
+- [ ] Bare `nak` opens it; tmux popup binding; `core/kit/SKILL.md` (`/kit` bridge).
+- [ ] Tests with Textual's test pilot in a fake home.
+
+**Phase 4: vendor pipeline + testing.** *Done when* `nak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
+- [ ] `skills.lock` format; `nak add <repo> --skill <path>`, `nak outdated`, `nak update <skill>` (diff, audit, test, then apply), `patches/` reapplied after update.
+- [ ] `nak audit <skill>`: hidden Unicode, scripts, shell commands, network calls, writes outside the folder, hooks; hash check of `vendor/` against the lock.
+- [ ] `nak test <skill> [--agent X]`: runs `tests.yaml` through `nak/liveproof.py`.
+- [ ] `nak deprecate` / `nak restore` (moves, `DEPRECATED.md`, profile swaps).
+- [ ] Fixtures: a local git repo as the "upstream"; a vendor fixture skill with a planted hidden character.
+
+**Phase 5: built-in policy.** *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
+- [ ] `builtins.toml` format; settings writers per agent that merge only nak's keys, with backups before every write and undo through the journal.
+- [ ] `nak list --builtin`; restart badges.
+
+**Phase 6: roles + hooks.** *Done when* a fixture role runs read-only in Claude Code and Antigravity, runs in Codex, and a fixture hook blocks a command in each agent.
+- [ ] `roles/` links (md) and generated Codex TOML; tool and model name mapping from `targets.toml`.
+- [ ] `hooks.yaml` writers per agent; settle why Codex hooks didn't fire in the phase 1 check.
+- [ ] `permissions/` merge.
+
+**Phase 7: instructions, project scope, doctor.** *Done when* CI passes on a clean container.
+- [ ] `instructions/global.md` import line / generated copy per agent (empty file writes nothing).
+- [ ] `[project]` items in `nak list` and the TUI (read-only).
+- [ ] `nak doctor [--quick | --ci]`, `state/<hostname>.json` snapshots, Context and Machines tabs, CI workflow (macOS/Linux also covers symlink mode).
+
+**Phase 8: MCP + plugins (optional).** `mcp.yaml`, `plugins.toml`, writers, tabs.
+
+## Later: library content (after the framework)
+
+- 5–10 always-on core skills, a few library skills (`core/help` and `core/kit` are framework, built in phases 2 and 3)
 - `profiles/*.txt` beyond `default.txt`
 - `builtins.toml`
 - `permissions/<agent>.json` / `.toml`
