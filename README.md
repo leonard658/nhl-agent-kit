@@ -597,7 +597,7 @@ nak/
 | `nak deprecate` / `nak restore <skill>` | Retire or bring back |
 | `nak doctor [--quick \| --ci]` | Health checks |
 
-Every command takes `--json`.
+Every command takes `--json`, `--home <dir>` (use that folder as `~`; same as `NAK_HOME`) and `--repo <dir>` (same as `NAK_REPO`).
 
 ---
 
@@ -637,6 +637,7 @@ A GitHub Actions workflow runs on every push and weekly:
 ## Gotchas
 
 - `~/.agents/skills` is shared: Codex reads it and other tools may too. Treat anything linked there as close to core.
+- `~/.claude/skills/synced/` is written by Claude Code itself (skills synced from the claude.ai account). `nak` must never link into, prune or rewrite it.
 - Skill and role names must be unique across every folder.
 - Agent-specific metadata (Codex's `agents/openai.yaml`, Claude-only frontmatter) should be ignored by other agents; verify per agent.
 - Symlinks on Windows need Developer Mode; otherwise `--copy`.

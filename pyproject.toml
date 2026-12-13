@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nak"
+version = "0.1.0"
+description = "Connects nhl-agent-kit to each coding agent"
+requires-python = ">=3.11"
+dependencies = []                 # runtime: standard library only for now
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pyyaml>=6"]
+
+[project.scripts]
+nak = "nak.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["nak*"]
+
+[tool.pytest.ini_options]
+testpaths = ["nak"]
+addopts = "-m 'not live'"
+markers = ["live: runs the real agent CLIs (needs them installed and signed in); run with -m live"]
