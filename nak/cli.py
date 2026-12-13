@@ -83,7 +83,11 @@ def _confirm(args, n: int) -> bool:
         return True
     if args.json or not sys.stdin.isatty():
         raise NakError("needs_yes", "not applying without confirmation; review nak plan, then add --yes")
-    return input(f"Apply {n} change(s)? [y/N] ").strip().lower() in ("y", "yes")
+    try:
+        answer = input(f"Apply {n} change(s)? [y/N] ")
+    except EOFError:                     # Windows reports the NUL device as a terminal
+        answer = ""
+    return answer.strip().lower() in ("y", "yes")
 
 
 # ---------------------------------------------------------------- commands

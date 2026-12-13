@@ -137,6 +137,18 @@ def test_apply_asks_when_interactive(nak, fake_repo, fake_home, monkeypatch, ans
     assert ("Cancelled; nothing changed." in out) == (not applied)
 
 
+def test_apply_treats_end_of_input_as_no(nak, fake_repo, fake_home, monkeypatch):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+
+    def eof(prompt):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+    code, out, _ = nak("apply", "--mode", "copy")
+    assert code == 0 and "Cancelled; nothing changed." in out
+    assert linked(fake_home) == [False] * 3
+
+
 def test_apply_yes_then_clean_then_undo(nak, fake_repo, fake_home):
     code, d = j(nak, "apply", "--yes", "--mode", "copy")
     assert code == 0 and d["data"]["applied"] and d["data"]["journal"]["status"] == "applied"
