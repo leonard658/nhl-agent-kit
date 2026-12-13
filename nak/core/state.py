@@ -23,19 +23,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from nak.core import paths
+from nak.core.errors import CoreError
 
 PROFILE_DEFAULT = "default"
 REQUIRED_AGENT_KEYS = ("name", "cli", "skills")
 PATH_KEYS = ("skills", "agents", "settings", "hooks", "mcp", "instructions")
 
 
-class StateError(Exception):
+class StateError(CoreError):
     """The repo can't be read at all (missing or broken targets.toml)."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-        self.message = message
 
 
 @dataclass(frozen=True)

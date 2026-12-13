@@ -307,6 +307,44 @@ def test_agents_sharing_a_folder_get_one_entry(fake_repo, fake_home, mode, off_f
     assert [(s.action, s.agents) for s in shared] == [("create", ("codex", "antigravity"))]
 
 
+# ---------------------------------------------------------------- dropped agents (--prune)
+
+def drop_agent(repo, agent):
+    import tomllib
+    t = (repo / "targets.toml").read_text()
+    start = t.index(f"[{agent}]")
+    nxt = t.find("\n[", start + 1)
+    (repo / "targets.toml").write_text(t[:start] + (t[nxt + 1:] if nxt != -1 else ""))
+    assert agent not in tomllib.loads((repo / "targets.toml").read_text())
+
+
+def test_dropped_agent_leaves_orphans_until_prune(fake_repo, fake_home, mode):
+    plan.apply(build(mode))
+    gemini = skill_dirs(fake_home)["antigravity"]
+    (gemini / "their-own").mkdir()
+    drop_agent(fake_repo, "antigravity")
+
+    p = build(mode)
+    assert p.steps == []
+    assert [(f, n) for f, n in p.orphans] == [(gemini, ["kit-canary"])]
+
+    p = plan.build(load(), mode, prune=True)
+    assert [(s.action, s.path, s.agents) for s in p.steps] == [("remove", gemini / "kit-canary", ())]
+    assert p.orphans == []
+    plan.apply(p)
+    assert not os.path.lexists(gemini / "kit-canary")
+    assert (gemini / "their-own").is_dir()                     # never touched
+    plan.undo()
+    assert read_entry(gemini / "kit-canary", fake_repo).owned
+
+
+def test_folders_are_remembered_only_on_apply(fake_repo, fake_home):
+    build()
+    assert plan.known_folders() == set()
+    plan.apply(build())
+    assert plan.known_folders() == set(skill_dirs(fake_home.resolve()).values())
+
+
 # ---------------------------------------------------------------- safety rails
 
 def test_apply_refuses_when_state_has_errors(fake_repo, fake_home):

@@ -57,4 +57,4 @@ A live test never trusts the reply alone. An agent with a shell can search the d
 
 Every agent also runs a control with no skill installed, which must not trigger. Agents get an empty stdin, because Antigravity waits for input otherwise.
 
-**CLI contract.** Exit codes: 0 ok, 1 error, 2 bad usage, 3 command not built yet. With `--json`, output is `{"ok": true, "command": ..., "data": ...}` or `{"ok": false, "command": ..., "error": {"code": ..., "message": ...}}`. Global options work before or after the command.
+**CLI contract.** Exit codes: 0 ok, 1 error, 2 bad usage, 3 command not built yet. With `--json`, output is `{"ok": true, "command": ..., "data": ...}` or `{"ok": false, "command": ..., "error": {"code": ..., "message": ...}}`. Global options work before or after the command. Core raises `CoreError(code, message)` (`nak/core/errors.py`); the CLI turns it into exit 1. Commands call `nak/core/ops.py` only and format its result: `--json` prints the data, otherwise a short text form. Warnings go to stderr.

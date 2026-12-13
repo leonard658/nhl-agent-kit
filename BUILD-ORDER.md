@@ -32,8 +32,8 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
 8. [x] `nak/core/plan.py`: wanted links vs. current links → plan; apply, lock, journal, backups, `undo` (a stack). Link modes: symlink → junction (Windows without Developer Mode) → copy. Owns only links into the repo and marked copies; anything else is a conflict and left alone. 41 tests (each run in every mode the machine supports); 22/22 planted bugs caught.
    - [ ] Symlink mode is untested on this machine (Developer Mode is off); it runs on macOS/Linux and in CI.
    - [ ] Step 10 must confirm every agent follows a junction (Claude Code, Antigravity, Codex).
-   - [ ] `sync --prune` (links left in folders of agents dropped from `targets.toml`) needs a record of folders nak has written to; do it with step 9.
-9. [ ] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`.
+   - [x] `sync --prune`: apply records every skills folder it writes to (`~/.local/state/nak/folders.json`); `--prune` removes nak's own entries from folders no agent reads any more. Without it they're listed as a note.
+9. [x] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, through `nak/core/ops.py`. `apply`/`sync` show the plan and ask (`--yes` to skip; required when not interactive). `enable`/`disable` edit `~/.config/nak/enabled`, touching only that skill's lines and adding none when the profile already gives the result. 31 command tests, including a real `git pull` from a local remote; 22/22 planted bugs caught. `list --builtin` waits for `builtins.toml`.
 10. [ ] Phase 1 check: on this machine, `nak sync` → canary answers in Claude Code, Antigravity and Codex (after `codex login`); `nak undo` → it's gone.
 
 ## Later: library content (after phase 1)

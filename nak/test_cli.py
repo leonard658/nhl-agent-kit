@@ -22,7 +22,7 @@ def test_version(nak):
 
 
 @pytest.mark.parametrize("command", list(COMMANDS))
-def test_every_command_takes_json(nak, command):
+def test_every_command_takes_json(nak, fake_repo, command):
     code, out, err = nak(command, *ARGS.get(command, []), "--json")
     body = json.loads(out)
     assert body["command"] == command
@@ -31,13 +31,13 @@ def test_every_command_takes_json(nak, command):
         assert body["error"]["code"] and body["error"]["message"]
 
 
-def test_json_before_the_command_is_kept(nak):
+def test_json_before_the_command_is_kept(nak, fake_repo):
     code, out, _ = nak("--json", "plan")
     assert json.loads(out)["command"] == "plan"
 
 
 def test_unbuilt_command_exit_code_and_message(nak):
-    code, out, err = nak("plan")
+    code, out, err = nak("outdated")
     assert code == EXIT_NOT_BUILT == 3          # literal 3: the documented contract, not just the constant
     assert out == ""
     assert "not built yet" in err

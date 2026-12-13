@@ -1,4 +1,4 @@
-"""nak command line. argparse -> nak.core; no disk access here.
+"""nak command line. argparse -> nak.core.ops; no disk access here.
 
 Every command takes --json. Output contract:
   ok:    {"ok": true,  "command": "<name>", "data": ...}
@@ -9,8 +9,11 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 from nak import __version__
+from nak.core.errors import CoreError
 
 EXIT_OK, EXIT_ERROR, EXIT_NOT_BUILT = 0, 1, 3
 
@@ -25,12 +28,196 @@ def not_built(args):
     raise NakError("not_built", f"`nak {args.command}` is not built yet", EXIT_NOT_BUILT)
 
 
+@dataclass
+class Result:
+    data: object                 # what --json prints
+    text: str | None = None      # what a person sees
+
+
+# ---------------------------------------------------------------- text helpers
+
+def _tilde(p) -> str:
+    from nak.core import paths
+    p, home = Path(p), paths.home()
+    try:
+        return "~/" + p.relative_to(home).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def _problems_text(problems) -> None:
+    for pr in problems:
+        level = pr["level"] if isinstance(pr, dict) else pr.level
+        message = pr["message"] if isinstance(pr, dict) else pr.message
+        print(f"{level}: {message}", file=sys.stderr)
+
+
+SYMBOL = {"create": "+", "update": "~", "remove": "-", "conflict": "!"}
+
+
+def _plan_text(p, repo: Path) -> str:
+    out = [f"Plan (link mode: {p.mode})"]
+    for s in p.steps:
+        who = ",".join(s.agents) or "dropped agent"
+        line = f"  {SYMBOL[s.action]} {s.action:<8} {s.name:<24} {_tilde(s.path)}"
+        if s.source and s.action != "conflict":
+            line += f" -> {s.source.relative_to(repo).as_posix()}"
+        line += f"  [{who}]"
+        if s.reason:
+            line += f"  ({s.reason})"
+        out.append(line)
+    if not p.steps:
+        out.append("  nothing to change")
+    for folder, names in p.orphans:
+        out.append(f"  note: {_tilde(folder)} is no longer read by any agent but still has "
+                   f"{', '.join(names)}; nak sync --prune removes them")
+    out.append(f"{len(p.changes)} to change, {len(p.conflicts)} conflict(s) skipped, "
+               f"{len(p.unchanged)} already correct")
+    return "\n".join(out)
+
+
+def _confirm(args, n: int) -> bool:
+    if getattr(args, "yes", False):
+        return True
+    if args.json or not sys.stdin.isatty():
+        raise NakError("needs_yes", "not applying without confirmation; review nak plan, then add --yes")
+    return input(f"Apply {n} change(s)? [y/N] ").strip().lower() in ("y", "yes")
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_list(args):
+    from nak.core import ops
+    which = next((w for w in ("enabled", "library", "builtin", "deprecated") if getattr(args, w)), None)
+    if which == "builtin":
+        raise NakError("not_built", "`nak list --builtin` is not built yet (needs builtins.toml)", EXIT_NOT_BUILT)
+    d = ops.list_skills(which)
+    if not args.json:
+        _problems_text(d["problems"])
+    if which == "library":
+        text = "\n".join(f"{r['name']}: {r['description']}" for r in d["skills"]) or "(no library skills)"
+    else:
+        rows = [(r["name"], r["status"],
+                 ",".join(r["active_for"]) if r["active_for"] else (f"{r['agent']} only" if r["agent"] else "-"),
+                 r["path"]) for r in d["skills"]]
+        heads = ("SKILL", "STATUS", "AGENTS", "PATH")
+        w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+        fmt = "  ".join(f"{{:<{x}}}" for x in w)
+        text = "\n".join([f"profile: {d['profile']}", fmt.format(*heads).rstrip()]
+                         + [fmt.format(*r).rstrip() for r in rows])
+    return Result(d, text)
+
+
+def cmd_show(args):
+    from nak.core import ops
+    d = ops.show(args.skill)
+    if d["deprecated"] and not args.json:
+        print(f"note: {d['name']} is deprecated", file=sys.stderr)
+    return Result(d, d["text"].rstrip("\n"))
+
+
+def _mode(args):
+    return getattr(args, "mode", None) or "auto"
+
+
+def _state_errors(p, verb):
+    return NakError("state_errors", f"{verb} until these are fixed: " + "; ".join(e.message for e in p.errors))
+
+
+def cmd_plan(args):
+    from nak.core import ops
+    st, p = ops.make_plan(_mode(args), getattr(args, "prune", False))
+    if not args.json:
+        _problems_text(st.warnings)
+    if p.errors:
+        if not args.json:
+            print(_plan_text(p, st.repo))
+        raise _state_errors(p, "apply will refuse")
+    return Result(p.to_dict(), _plan_text(p, st.repo))
+
+
+def _apply_flow(args, prefix: list[str], extra: dict):
+    from nak.core import ops
+    st, p = ops.make_plan(_mode(args), getattr(args, "prune", False))
+    text = "\n".join(prefix + [_plan_text(p, st.repo)])
+    if not args.json:
+        _problems_text(st.warnings)
+    if p.errors:
+        if not args.json:
+            print(text)
+        raise _state_errors(p, "not applying")
+    if not p.changes:
+        return Result({**extra, "plan": p.to_dict(), "applied": False}, text)
+    if not args.json:
+        print(text)                     # always show the plan before asking
+    if not _confirm(args, len(p.changes)):
+        return Result({**extra, "plan": p.to_dict(), "applied": False}, "Cancelled; nothing changed.")
+    rec = ops.apply(p)
+    return Result({**extra, "plan": p.to_dict(), "applied": True, "journal": rec},
+                  f"Applied {len(p.changes)} change(s). nak undo reverts them.")
+
+
+def cmd_apply(args):
+    return _apply_flow(args, [], {})
+
+
+def cmd_sync(args):
+    from nak.core import ops, paths
+    pull = ops.git_pull(paths.repo_root())
+    return _apply_flow(args, [pull["note"] or "git pull: up to date"], {"pull": pull})
+
+
+def cmd_undo(args):
+    from nak.core import ops
+    rec = ops.undo()
+    n = len([s for s in rec["steps"] if s["op"] != "mkdir"])
+    return Result(rec, f"Undid the apply from {rec['id']} ({n} change(s) reverted).")
+
+
+def _toggle(args, on: bool):
+    from nak.core import ops
+    d = ops.set_enabled(args.skill, on, args.agent)
+    where = f" for {args.agent}" if args.agent else ""
+    word = "on" if on else "off"
+    if d["changed"]:
+        text = f"{args.skill} is now {word}{where}. Run nak plan, then nak apply."
+    else:
+        text = f"{args.skill} was already {word}{where}; nothing to change."
+    return Result(d, text)
+
+
+def cmd_enable(args):
+    return _toggle(args, True)
+
+
+def cmd_disable(args):
+    return _toggle(args, False)
+
+
+BUILT = {"list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
+         "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable}
+
+
+# ---------------------------------------------------------------- parser
+
+def _plan_args(p, prune_help):
+    p.add_argument("--mode", choices=("auto", "symlink", "junction", "copy"),
+                   help="how skills are linked (default auto: symlink, else junction, else copy)")
+    p.add_argument("--prune", action="store_true", help=prune_help)
+
+
+def _yes(p):
+    p.add_argument("--yes", "-y", action="store_true", help="apply without asking")
+
+
+PRUNE_HELP = "also remove links left in folders of agents dropped from targets.toml"
+
 # name -> (help, function that adds its arguments). Matches README "CLI reference".
 COMMANDS = {
     "tui":       ("Open the TUI (also what bare `nak` does)", lambda p: None),
-    "sync":      ("git pull, plan, apply", lambda p: p.add_argument("--prune", action="store_true")),
-    "plan":      ("Show pending changes", lambda p: None),
-    "apply":     ("Apply pending changes", lambda p: None),
+    "sync":      ("git pull, plan, apply", lambda p: (_plan_args(p, PRUNE_HELP), _yes(p))),
+    "plan":      ("Show pending changes", lambda p: _plan_args(p, "include links left for dropped agents")),
+    "apply":     ("Apply pending changes", lambda p: (_plan_args(p, PRUNE_HELP), _yes(p))),
     "undo":      ("Revert the last apply", lambda p: None),
     "list":      ("Everything with source, scope and status", lambda p: (
                     g := p.add_mutually_exclusive_group(),
@@ -73,7 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, (help_, add_args) in COMMANDS.items():
         p = sub.add_parser(name, help=help_, parents=[sub_common])
         add_args(p)
-        p.set_defaults(func=not_built)
+        p.set_defaults(func=BUILT.get(name, not_built))
     return parser
 
 
@@ -81,10 +268,10 @@ def emit(args, ok: bool, data=None, error: NakError | None = None) -> None:
     if args.json:
         body = {"ok": ok, "command": args.command}
         body.update({"data": data} if ok else {"error": {"code": error.code, "message": error.message}})
-        print(json.dumps(body, indent=2))
+        print(json.dumps(body, indent=2, default=str))
     elif ok:
         if data is not None:
-            print(data if isinstance(data, str) else json.dumps(data, indent=2))
+            print(data if isinstance(data, str) else json.dumps(data, indent=2, default=str))
     else:
         print(f"nak: {error.message}", file=sys.stderr)
 
@@ -98,9 +285,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.repo:
         os.environ["NAK_REPO"] = os.path.abspath(args.repo)
     try:
-        data = args.func(args)
+        result = args.func(args)
     except NakError as e:
         emit(args, False, error=e)
         return e.exit_code
-    emit(args, True, data=data)
+    except CoreError as e:
+        emit(args, False, error=NakError(e.code, e.message))
+        return EXIT_ERROR
+    if isinstance(result, Result):
+        emit(args, True, data=result.data if args.json else result.text)
+    else:
+        emit(args, True, data=result)
     return EXIT_OK

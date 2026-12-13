@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from nak.core import paths
+from nak.core.errors import CoreError
 from nak.core.state import State
 
 MARKER = ".nak-copy"
@@ -44,11 +45,8 @@ LINK_KINDS = ("symlink", "junction")
 KEEP_DAYS = 30
 
 
-class PlanError(Exception):
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
-        self.message = message
+class PlanError(CoreError):
+    pass
 
 
 # ---------------------------------------------------------------- where nak keeps its own records
@@ -63,6 +61,27 @@ def journal_dir() -> Path:
 
 def backup_dir() -> Path:
     return state_dir() / "backups"
+
+
+def folders_file() -> Path:
+    """Every skills folder nak has ever created an entry in, so --prune can find
+    folders of agents that were later dropped from targets.toml."""
+    return state_dir() / "folders.json"
+
+
+def known_folders() -> set[Path]:
+    try:
+        return {Path(p) for p in json.loads(folders_file().read_text(encoding="utf-8"))}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _remember_folders(folders: set[Path]):
+    allf = known_folders() | folders
+    folders_file().parent.mkdir(parents=True, exist_ok=True)
+    tmp = folders_file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted(str(f) for f in allf), indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, folders_file())
 
 
 # ---------------------------------------------------------------- reading what is on disk
@@ -195,6 +214,7 @@ class Plan:
     unchanged: list[Step]           # wanted and already correct
     errors: list = field(default_factory=list)      # state errors: apply refuses
     hashes: dict = field(default_factory=dict)      # source folder -> tree_hash, copy mode only
+    orphans: list = field(default_factory=list)     # (folder, [names]) left by dropped agents; --prune removes
 
     @property
     def changes(self) -> list[Step]:
@@ -209,6 +229,7 @@ class Plan:
                 "changes": [s.to_dict() for s in self.changes],
                 "conflicts": [s.to_dict() for s in self.conflicts],
                 "unchanged": [s.to_dict() for s in self.unchanged],
+                "orphans": [{"folder": str(f), "skills": n} for f, n in self.orphans],
                 "errors": [{"code": e.code, "message": e.message} for e in self.errors]}
 
 
@@ -222,8 +243,12 @@ def _folders(st: State) -> dict[Path, tuple[tuple[str, ...], set[str]]]:
     return {f: (tuple(a), w) for f, (a, w) in out.items()}
 
 
-def build(st: State, mode: str = "auto") -> Plan:
-    """Read-only. Never writes to the agent folders, the repo or the state dir."""
+def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
+    """Read-only. Never writes to the agent folders, the repo or the state dir.
+
+    prune: also remove nak's own entries from skills folders that no agent in
+    targets.toml reads any more. Without it they are only reported as orphans.
+    """
     mode = resolve_mode(mode)
     repo = st.repo
     steps, unchanged, hashes = [], [], {}
@@ -268,13 +293,28 @@ def build(st: State, mode: str = "auto") -> Plan:
                 if cur.owned:
                     steps.append(Step("remove", folder, agents, child.name, cur, reason="no longer active"))
 
+    orphans = []
+    current = set(_folders(st))
+    for folder in sorted(known_folders() - current):
+        if not folder.is_dir():
+            continue
+        owned = [c.name for c in sorted(folder.iterdir(), key=lambda c: c.name) if read_entry(c, repo).owned]
+        if not owned:
+            continue
+        if prune:
+            for name in owned:
+                steps.append(Step("remove", folder, (), name, read_entry(folder / name, repo),
+                                  reason="no agent in targets.toml reads this folder any more"))
+        else:
+            orphans.append((folder, owned))
+
     order = {"remove": 0, "update": 1, "create": 2, "conflict": 3}
     steps.sort(key=lambda s: (order[s.action], str(s.folder), s.name))
     if mode == "copy":
         for s in steps:
             if s.action in ("create", "update"):
                 source_hash(s.source)
-    return Plan(repo, mode, steps, unchanged, list(st.errors), hashes)
+    return Plan(repo, mode, steps, unchanged, list(st.errors), hashes, orphans)
 
 
 def _same(a: Path | None, b: Path) -> bool:
@@ -427,6 +467,9 @@ def apply(p: Plan) -> dict:
             rec["status"] = "nothing"
             return rec
         _write_journal(rec)
+        created = {s.folder for s in p.changes if s.action in ("create", "update")}
+        if created:
+            _remember_folders(created)
         try:
             for s in p.changes:
                 _apply_step(s, p, rec)

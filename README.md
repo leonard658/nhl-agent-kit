@@ -582,8 +582,8 @@ nak/
 | Command | What it does |
 | --- | --- |
 | `nak` | Open the TUI |
-| `nak sync [--prune]` | `git pull`, plan, apply; `--prune` removes links for dropped agents |
-| `nak plan` / `nak apply` | Show / apply pending changes |
+| `nak sync [--prune] [--yes]` | `git pull --ff-only` (if the branch has an upstream), plan, apply; `--prune` removes links for dropped agents |
+| `nak plan` / `nak apply [--yes]` | Show / apply pending changes. `apply` shows the plan and asks first; `--yes` skips the question (required when not interactive). `--mode symlink\|junction\|copy` overrides the link mode |
 | `nak undo` | Revert the last apply |
 | `nak list [--enabled \| --library \| --builtin \| --deprecated]` | Everything with source, scope and status |
 | `nak show <skill>` | Print a skill's `SKILL.md` |
