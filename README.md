@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** design stage. This README describes the intended system. See [Roadmap](#roadmap) for build order.
+> **Status:** phase 1 (core + CLI) is built and passed its check on one machine (2026-12-13): `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable` and `disable` work; the other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
 
 ---
 
@@ -164,7 +164,7 @@ Neutral tool names: `read`, `grep`, `glob`, `edit`, `write`, `shell`, `web`. Neu
 | Agent | User skills | Custom agents | Hooks | Instructions |
 | --- | --- | --- | --- | --- |
 | Claude Code | `~/.claude/skills/` | `~/.claude/agents/*.md` | `settings.json` | `~/.claude/CLAUDE.md` (import line) |
-| Codex | `~/.agents/skills/` (older: `~/.codex/skills/`) | `~/.codex/agents/*.toml` | `~/.codex/hooks.json` | `~/.codex/AGENTS.md` (generated copy) |
+| Codex | `~/.agents/skills/` (also: `$CODEX_HOME/skills/`; always the real profile's, even with `HOME` overridden) | `~/.codex/agents/*.toml` | `~/.codex/hooks.json` | `~/.codex/AGENTS.md` (generated copy) |
 | Antigravity | `~/.gemini/config/skills/` | `~/.gemini/config/agents/*.md` | `~/.gemini/config/hooks.json` | `~/.gemini/GEMINI.md` (`@[label](path)` include) |
 
 **What each agent can enforce on a role differs.** Claude Code and Antigravity take a tool allowlist. Codex roles can only set the model and instructions; the sandbox and approvals come from the parent session, so a Codex role's `tools:` can't be enforced (`tool_limits = "none"`). Antigravity agent files have no model field, so roles there run on the session's model, and they need `subagent: true` and `mainAgent: false` in the frontmatter.
@@ -616,6 +616,16 @@ should_not_trigger:
 
 `nak test` runs each agent headless with those prompts, reads the session transcript, and reports whether the skill loaded. A failing test blocks `nak update` from applying a new vendor version unless overridden.
 
+**What counts as proof that a skill loaded.** The reply alone never does: every agent here has a shell, and with no skill installed both Claude Code and Codex found this repo and read the skill file themselves. Proof has to come from the agent's own event stream, and every test also needs a no-skill control:
+
+| Agent | Skill delivered | Skill used |
+| --- | --- | --- |
+| Claude Code | `stream-json` init event lists it (run with `--tools Skill --strict-mcp-config`) | a `Skill` tool call names it |
+| Codex | `codex debug prompt-input` lists it under the expected skills root (no model call) | its first shell command reads the installed `SKILL.md` |
+| Antigravity | not reported | its first tool call is `read_file` on the installed `SKILL.md` (a read after a search means discovery missed it) |
+
+No tool call may name the repo, and the agent's environment must not contain the repo's path (Codex found it through `PWD` and other variables). `nak/test_live_canary.py` implements this; `nak test` will reuse it.
+
 ---
 
 ## Backups and undo
@@ -641,10 +651,14 @@ A GitHub Actions workflow runs on every push and weekly:
 - `~/.claude/skills/synced/` is written by Claude Code itself (skills synced from the claude.ai account). `nak` must never link into, prune or rewrite it.
 - Skill and role names must be unique across every folder.
 - Agent-specific metadata (Codex's `agents/openai.yaml`, Claude-only frontmatter) should be ignored by other agents; verify per agent.
-- Symlinks on Windows need Developer Mode; without it `nak` uses directory junctions, and `--copy` as a last resort.
+- Symlinks on Windows need Developer Mode; without it `nak` uses directory junctions, and `--copy` as a last resort. Antigravity's skill discovery skips junctions, so its folder always gets copies on Windows (`junctions = false` in `targets.toml`); copies are refreshed by `nak sync` when a skill changes.
+- Codex reads `~/.agents/skills` from the real user profile even when `HOME` is overridden, so tests use project-scope `.agents/skills` and a scratch `CODEX_HOME`.
+- `codex exec` on Windows can stay alive after the turn ends; scripts should stop reading at `turn.completed` and kill the process tree.
 - Settings files are shared with the agents; `nak` merges its keys only.
 - Agents move their folders on upgrades. CI catches it.
-- Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals.
+- Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals (checked live: a role set to read-only still wrote a file under a workspace-write parent).
+- Codex hooks: `~/.codex/hooks.json` is parsed (a malformed file is reported), but no hook fired in a test, even with `--dangerously-bypass-hook-trust`. Hook trust state or a schema difference is the likely cause; settle it in phase 6 before relying on Codex hooks.
+- Agents with a shell look for things on their own. In tests, Codex and Claude Code found this repo with no skill installed and read the skill file directly, so a reply is never proof that a skill loaded (see [Testing skills](#testing-skills)).
 
 ---
 

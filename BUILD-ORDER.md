@@ -21,20 +21,23 @@ Working checklist for building `nak` (README Roadmap phase 1) and the test setup
 *Done when* `nak sync` makes `kit-canary` appear in all three agents and `nak undo` removes it again.
 
 4. [x] Package skeleton: `pyproject.toml`, the `nak` command, `nak/cli.py` with `--json` on every command. Standard library only at runtime (`tomllib`, `argparse`). Every command from the README CLI reference parses and exits 3 ("not built yet") until it's built.
-5. [x] Test setup, before any feature (34 fast tests pass, and 12/12 planted bugs are caught. Live: 10/10 in Claude Code and Antigravity, including the no-skill controls. Codex isn't wired up yet):
+5. [x] Test setup, before any feature (now 166 fast tests; live 15/15 in Claude Code, Antigravity and Codex, including the no-skill controls):
    - `NAK_HOME` (or `--home`) replaces `~` everywhere, so no test touches the real `~/.claude`, `~/.codex` or `~/.gemini`. A session guard fails the run if any real agent path changes (checked: a planted write failed the run).
    - Fast tests (pytest): fixtures build a fake repo and a fake home; check plans, writes and undo.
    - Live tests (opt-in, `pytest -m live`): run the real agent CLIs and use `kit-canary` to prove a skill actually loads.
-   - [ ] Add Codex to `test_live_canary.py` after `codex login`. First inspect `codex exec --json` output for evidence that a skill loaded, such as a read of the installed `SKILL.md`, since it has a shell and can find the repo.
-   - [ ] Open question for step 10: a live test of `nak sync` into a fake home loses the agents' sign-in, which lives in the real home. Options: Claude's `CLAUDE_CONFIG_DIR`, Codex's `CODEX_HOME` (Antigravity unknown), or sync into the real home and `nak undo` after.
+   - [x] Codex is in `test_live_canary.py`: `codex debug prompt-input` must list the skill under the project's folder, its first command must read the installed `SKILL.md`, and no command may touch the repo. It runs with a scratch `CODEX_HOME` holding only the sign-in.
+   - [x] Live tests install the canary with `nak --home <temp project> apply`, so they also prove agents follow nak's links. Agents get an environment with every mention of the repo removed (Codex found the repo through `$env:PWD` and a variable holding the project folder's name, then read the skill file itself).
+   - [x] The sign-in question is settled: the live suite uses project scope, and the user-scope check (step 10) syncs into the real home and undoes it.
 6. [x] `nak/core/state.py`: load `targets.toml`, find skills, work out the active set. Read-only; returns errors (stop a plan) and warnings instead of raising, except for a missing or broken `targets.toml`. 53 tests (counting parametrized cases); 16/16 planted bugs caught.
 7. [x] `profiles/default.txt` with just `kit-canary` (test input, not content).
 8. [x] `nak/core/plan.py`: wanted links vs. current links → plan; apply, lock, journal, backups, `undo` (a stack). Link modes: symlink → junction (Windows without Developer Mode) → copy. Owns only links into the repo and marked copies; anything else is a conflict and left alone. 41 tests (each run in every mode the machine supports); 22/22 planted bugs caught.
    - [ ] Symlink mode is untested on this machine (Developer Mode is off); it runs on macOS/Linux and in CI.
-   - [ ] Step 10 must confirm every agent follows a junction (Claude Code, Antigravity, Codex).
+   - [x] Junctions, checked live: Claude Code and Codex discover skills through them; **Antigravity's discovery skips them** (with a copy its first action is reading `SKILL.md`; with a junction it searches the disk first). `targets.toml` marks it `junctions = false`, and nak copies into its folder instead.
    - [x] `sync --prune`: apply records every skills folder it writes to (`~/.local/state/nak/folders.json`); `--prune` removes nak's own entries from folders no agent reads any more. Without it they're listed as a note.
 9. [x] Commands: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, through `nak/core/ops.py`. `apply`/`sync` show the plan and ask (`--yes` to skip; required when not interactive). `enable`/`disable` edit `~/.config/nak/enabled`, touching only that skill's lines and adding none when the profile already gives the result. 31 command tests, including a real `git pull` from a local remote; 22/22 planted bugs caught. `list --builtin` waits for `builtins.toml`.
-10. [ ] Phase 1 check: on this machine, `nak sync` → canary answers in Claude Code, Antigravity and Codex (after `codex login`); `nak undo` → it's gone.
+10. [x] Phase 1 check on this machine (2026-12-13): `nak apply` into the real home → kit-canary loaded from the user-scope folder in Claude Code, Antigravity and Codex, each proven from its own event stream → `nak undo` → gone in all three, and the real skill folders are identical to before (30/30 checks).
+   - [ ] The roadmap's "done when" also says two machines: repeat on the second machine after `git clone` + `nak sync`.
+   - [ ] Codex hooks are parsed but didn't fire in a test (phase 6).
 
 ## Later: library content (after phase 1)
 
