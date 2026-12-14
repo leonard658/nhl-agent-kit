@@ -70,7 +70,7 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - [ ] `nak run` is proven in print mode (`-p`, `debug prompt-input`); an interactive session was not driven by a test.
 7. [x] Live proof `nak/test_live_run.py`: Claude with `kit-swap` (library probe present and used, kit-canary and help gone); Codex with `kit-narrow` (kit-canary gone, help present) and `kit-swap` refused; Antigravity refused.
 8. [x] Docs: root README (Profiles, CLI reference, `nak run`, setup: `nak` must be on PATH for `help`), `profiles/`, `core/`, `nak/` READMEs, `targets.toml` comments.
-9. [ ] Proof artifact: every test, planted bug and live run from this phase.
+9. [x] Proof artifact: every test, planted bug and live run from this phase (https://claude.ai/artifact/75aqR2b8JBFgHhQFzgwciN, private).
 
 **Phase 3: TUI.** *Done when* a skill toggled in the TUI (also over SSH) appears in that machine's agent.
 - [ ] Decide the dependency: Textual as an optional extra (`nak[tui]`) so the core CLI stays standard-library only.
