@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control, 2026-12-14) and 3 (TUI, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, Claude Code, Codex and Antigravity each find and follow a library skill through `help`, and bare `nak` opens a first, plain TUI (Agents, Skills, Profiles, History, Launch); a skill ticked in it reaches all three agents. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
+> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control), 3 (TUI), 4 (vendor pipeline + testing) and 5 (built-in policy) are built and proven live on one machine (2026-12-14): `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile`, `run`, `add`, `outdated`, `update`, `audit`, `test`, `deprecate` and `restore` work; Claude Code, Codex and Antigravity each find and follow a library skill through `help`; bare `nak` opens a first, plain TUI; `nak test` proves triggering in all three agents; and `builtins.toml` turns bundled skills off in Claude Code and Codex. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. `doctor` exits 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
 
 ---
 
@@ -418,13 +418,21 @@ disable = ["imagegen"]
 
 | Control | Where | Effect |
 | --- | --- | --- |
-| `[skills.bundled] enabled = false` | trusted project `.codex/config.toml` | All system skills off |
-| `[[skills.config]] path = …, enabled = false` | `~/.codex/config.toml` | One skill off |
+| `[skills.bundled] enabled = false` | `~/.codex/config.toml` (works in the user file since 0.153.4) | All system skills off |
+| `[[skills.config]] name = …, enabled = false` | `~/.codex/config.toml` | One skill off (by name, or `path` = its `SKILL.md`; a folder path doesn't work) |
 | `~/.codex/skills/.system/` | Codex | Never touched |
 
 Shadowing doesn't work in Codex (same-named skills both appear), so give my version a different name and disable the built-in one.
 
-**How `nak` applies it:** merges only its own keys into each settings file, never overwriting it. `builtins.toml` is the only place these change. Check `/skills` in Claude Code after the first sync.
+**Antigravity** reports no bundled skills and has no setting for them (CLI 1.5.30), so it has no `builtins` key in `targets.toml`; a `[antigravity]` section in `builtins.toml` is ignored with a warning.
+
+**How `nak` applies it** (checked live: a bundled skill set to `off` leaves the session, every other key is unchanged, and `nak undo` puts the file back byte for byte):
+
+- Claude Code: nak merges `skillOverrides.<name>` and `disableBundledSkills` into `settings.json` and records exactly what it set in `~/.local/state/nak/owned.json`. It changes or removes only those keys. If a key already holds a different value of yours, the plan shows a conflict and leaves it. If you change one nak set, nak leaves your value and stops claiming it.
+- Codex: nak writes its settings in one block at the end of `config.toml`, between `# >>> nak` and `# <<< nak` comments, and checks the whole file with a TOML parser first; a clash with your own tables is a conflict, never written.
+- `nak plan` lists these under "Agents' files" with the keys that change; they take effect in new sessions. `nak list --builtin` shows each setting as applied or pending. Every write is backed up first and journaled, so `nak undo` reverts it.
+
+`builtins.toml` is the only place these change.
 
 ---
 
@@ -433,38 +441,44 @@ Shadowing doesn't work in Codex (same-named skills both appear), so give my vers
 Downloaded skills are handled like package dependencies: pinned, updated on purpose, diffed and audited before every update. A skill can quietly gain a script that runs with the agent's shell access.
 
 ```toml
-# skills.lock
+# skills.lock (written by nak add / nak update; don't edit by hand)
 [frontend-design]
 source = "github.com/vercel-labs/agent-skills"
 path   = "skills/frontend-design"
-ref    = "a1b2c3d"
-hash   = "sha256:…"                       # folder content hash
+ref    = "<full commit sha>"
+hash   = "sha256:…"                       # folder content hash (line endings normalized)
+owner  = "vercel-labs"                    # vendor/<owner>/<skill>/
 patch  = "patches/frontend-design.patch"  # optional
 
 [subagent-review]
 source = "github.com/someone/claude-skills"
 path   = "skills/subagent-review"
-ref    = "e4f5a6b"
+ref    = "<full commit sha>"
 hash   = "sha256:…"
+owner  = "someone"
+track  = "dev"                            # optional: the branch it follows (default: upstream's default branch)
 agents = ["claude"]                       # optional: limit to these agents
 ```
+
+`nak add <repo> --skill <path> [--ref <branch|tag|commit>] [--agents a,b] [--owner o]` takes `github.com/owner/repo`, `owner/repo`, a git URL or a local git folder. It mirrors the repo into `~/.cache/nak/repos/`, exports the skill's folder from the commit with `git archive` (exactly upstream's files), audits it and shows every file as a diff. A hidden-character finding blocks it; other findings need a yes (`--yes`). Then it writes `vendor/<owner>/<skill>/` and the lock entry and commits only those two paths. It never pushes, and the skill isn't enabled until you enable it. Names stay unique: a name already used anywhere in the repo is refused.
 
 **Agent scope.** Every downloaded skill goes to every agent by default. An optional `agents` list limits it. All downloads stay in `vendor/<owner>/<skill>/` whatever their scope. My own skills use folders instead (`core/` vs `agents/<name>/`).
 
 **Update flow:**
 
-1. `nak outdated` checks each source and lists skills whose upstream moved past `ref`. It also flags sources that disappeared.
-2. `nak update <skill>` fetches into `~/.cache/nak/repos/`, shows the diff, runs `nak audit` and `nak test`.
-3. On confirm, it copies into `vendor/`, reapplies any patch, updates `ref` and `hash`, and commits.
+1. `nak outdated` checks each source and lists each skill as `current`, `behind` (with how many upstream commits touch its folder; commits elsewhere in the repo don't count), `path_gone` (consider `nak deprecate`) or `source_gone`.
+2. `nak update <skill> [--ref R]` refreshes the mirror, exports the new version, reapplies `patches/<skill>.patch` if the lock names one, and shows the diff, the audit and `nak test` run on the **new** version in the real agents. It refuses if `vendor/` was edited by hand (hash mismatch) or the patch no longer applies.
+3. Hidden Unicode blocks it. A failing test blocks it unless `--force`. Otherwise, on a yes (`--yes`), it replaces the folder, updates `ref` and `hash`, and commits `vendor/<owner>/<skill>` and `skills.lock` only (no push). If writing fails halfway, the old version is put back.
 
-**`nak audit` checks:**
+**`nak audit [<skill> | <folder> | --vendor]`** marks each finding *block*, *confirm* or *info*:
 
-- Hidden Unicode: zero-width (U+200B–U+200F), bidi overrides (U+202A–U+202E, U+2066–U+2069), tag characters (U+E0000–U+E007F).
-- Every script in the skill and every shell command in its instructions.
-- Network calls (`curl`, `wget`, `fetch`), pipe-to-shell (`curl … | sh`), base64 decoding, `eval`.
-- Writes outside the skill's own folder.
-- Any hooks it ships.
-- Content hash matches the lock (catches accidental edits to `vendor/`).
+- **Block:** hidden Unicode (zero-width U+200B–U+200F, word joiners U+2060–U+2064, bidi U+202A–U+202E and U+2066–U+2069, a BOM that isn't at the start of a file, tag characters U+E0000–U+E007F), in file contents and file names; a vendor folder that doesn't match its lock hash, or has no lock entry.
+- **Confirm:** every script (by extension or `#!`), every shell command in a Markdown code block, network calls (`curl`, `wget`, `Invoke-WebRequest`, `fetch(`, `requests.`), pipe-to-shell (`curl … | sh`, `iwr … | iex`), base64 decoding, `eval` / `exec(` / `Invoke-Expression`, writes that may land outside the folder (`~/`, `$HOME`, `../`, absolute paths), shipped hooks or plugin config (each hook command printed), keys that would replace a system prompt, symlinks.
+- **Info:** binary and large files.
+
+The checks are text patterns, so they flag more than they prove; the point is that a person reads every confirm finding. `nak audit` exits 1 when anything blocks. `--vendor` checks every vendor skill against `skills.lock`.
+
+**Patches.** `patches/<skill>.patch` is a unified diff with paths relative to the skill's folder (`a/SKILL.md`), applied with `git apply -p1` after every update. See `patches/README.md` for how to make one.
 
 **Rules:** never auto-update; commit `vendor/`; never edit `vendor/` (tweaks go in `patches/`, bigger changes fork into `core/`); read and audit every new skill before enabling it.
 
@@ -481,14 +495,17 @@ deprecated/
 └── vendor/<owner>/<skill>/
 ```
 
-Each gets a `DEPRECATED.md` with the date, reason and replacement.
+Each gets a `DEPRECATED.md` whose frontmatter holds the date, reason, replacement, where it came from and which profiles listed it.
 
 | Command | What it does |
 | --- | --- |
-| `nak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves it, writes `DEPRECATED.md`, unlinks on next apply; swaps the replacement into any profile |
-| `nak deprecate --agent <name>` | Retires a whole agent's folder and drops it from `targets.toml` |
-| `nak restore <skill>` | Moves it back and relinks if it was active |
+| `nak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves it, writes `DEPRECATED.md`, swaps the replacement into profiles that listed it (or drops the line); `nak apply` unlinks it |
+| `nak deprecate --agent <name> [--reason "…"]` | Moves `agents/<name>/` to `deprecated/agents/<name>/` and removes its section from `targets.toml`, keeping the section's text in that folder's `DEPRECATED.md`; `nak sync --prune` removes its links |
+| `nak restore <skill>` | Moves it back and adds it back to the profiles it was in; `nak apply` relinks it |
+| `nak restore --agent <name>` | Puts the agent's `targets.toml` section and folder back |
 | `nak list --deprecated` | Retired skills with date, reason, replacement |
+
+These edit the repo; commit the result.
 
 Upstream deletions are flagged by `nak outdated` with an offer to deprecate. Skills unused for 60 days (from the `log-skill-use` hook) show as candidates in the TUI.
 
@@ -654,12 +671,13 @@ nak/
 | `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
 | `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
-| `nak add <repo> --skill <path>` | Vendor a downloaded skill with a lock entry |
-| `nak outdated` | Vendor skills with upstream changes |
-| `nak update <skill>` | Diff + audit + test, then apply |
-| `nak audit <skill>` | Security checks |
-| `nak test <skill> [--agent X]` | Check a skill triggers |
-| `nak deprecate` / `nak restore <skill>` | Retire or bring back |
+| `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
+| `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
+| `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
+| `nak audit [<skill> \| <folder> \| --vendor]` | Security checks; exits 1 if anything blocks |
+| `nak test <skill> [--agent X]` | Run the skill's `tests.yaml` in each signed-in agent; exits 1 if a case fails |
+| `nak deprecate <skill> --reason … [--replaced-by s]` / `nak deprecate --agent <name>` | Retire a skill or an agent |
+| `nak restore <skill>` / `nak restore --agent <name>` | Bring it back |
 | `nak doctor [--quick \| --ci]` | Health checks |
 
 Every command takes `--json`, `--home <dir>` (use that folder as `~`; same as `NAK_HOME`) and `--repo <dir>` (same as `NAK_REPO`).
@@ -678,7 +696,7 @@ should_not_trigger:
   - "rename this variable"
 ```
 
-`nak test` runs each agent headless with those prompts, reads the session transcript, and reports whether the skill loaded. A failing test blocks `nak update` from applying a new vendor version unless overridden.
+`nak test` runs each signed-in agent headless with those prompts and reports whether the skill loaded (checked live: kit-canary passes in Claude Code, Codex and Antigravity, and a deliberately wrong `tests.yaml` fails in all three). Each case runs in a scratch project holding only a copy of the skill in the agent's project-scope folder (`project_skills` in `targets.toml`), with the repo removed from the agent's environment. Every agent also runs a control: the first `should_trigger` prompt with the skill absent, which must not trigger. If the skill is installed for real in the agent's user folder, the control is skipped with a note. Agents run in parallel; each agent's event streams are kept under `~/.local/state/nak/tests/<skill>/<time>/`. A failing test blocks `nak update` from taking a new vendor version unless `--force`. Agents that aren't installed or signed in are skipped; if none ran, nothing passed or failed.
 
 **What counts as proof that a skill loaded.** The reply alone never does: every agent here has a shell, and with no skill installed both Claude Code and Codex found this repo and read the skill file themselves. Proof has to come from the agent's own event stream, and every test also needs a no-skill control:
 
@@ -688,7 +706,7 @@ should_not_trigger:
 | Codex | `codex debug prompt-input` lists it under the expected skills root (no model call) | its first shell command reads the installed `SKILL.md` |
 | Antigravity | not reported | its first tool call is `read_file` on the installed `SKILL.md` (a read after a search means discovery missed it) |
 
-No tool call may name the repo, and the agent's environment must not contain the repo's path (Codex found it through `PWD` and other variables). `nak/test_live_canary.py` implements this; `nak test` will reuse it.
+No tool call may name the repo, and the agent's environment must not contain the repo's path (Codex found it through `PWD` and other variables). `nak/liveproof.py` implements these rules; `nak test` and the live tests share it.
 
 A library skill is proven the same way, through `help` (`nak/test_live_help.py`): help loaded from the skill folder (a `Skill` call, or a read of the installed `help/SKILL.md`), then `nak list --library`, then `nak show <skill>`, in that order, with no tool call opening the library skill's file, and the marker in the reply. Claude Code gets only `Skill` and `Bash`, with Bash allowed for `nak` and `--permission-mode dontAsk` (which still lets read-only built-ins such as `ls` and `find` run). Nothing of nak's may lie in the agent's workspace except the skill links.
 

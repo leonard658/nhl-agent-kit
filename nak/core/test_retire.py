@@ -176,3 +176,20 @@ def test_skill_and_agent_args_are_exclusive(repo, nak):
     assert code == 2
     code, out, err = nak("deprecate")
     assert code == 2
+
+
+def test_restore_never_duplicates_a_profile_line(repo, nak):
+    j(nak, "deprecate", "old-skill", "--reason", "x")
+    (repo / "profiles" / "default.txt").write_text("kit-canary\nold-skill\n")      # someone listed it again
+    assert j(nak, "restore", "old-skill")[0] == 0
+    assert (repo / "profiles" / "default.txt").read_text() == "kit-canary\nold-skill\n"
+
+
+def test_agent_with_subtable_refused(repo, nak):
+    """[codex.extra] belongs to codex but sits outside its [codex] block: removing only the block
+    would leave it behind, so nak refuses and leaves targets.toml alone."""
+    t = repo / "targets.toml"
+    t.write_text(t.read_text(encoding="utf-8") + "\n[codex.extra]\nk = 1\n", encoding="utf-8")
+    before = t.read_bytes()
+    rc, body = j(nak, "deprecate", "--agent", "codex")
+    assert rc == 1 and body["error"]["code"] == "bad_targets" and t.read_bytes() == before

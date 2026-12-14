@@ -160,3 +160,27 @@ def test_list_builtin(fake_repo, homefiles, nak):
     assert rows[("claude", "code-review")]["status"] == "applied"
     assert rows[("codex", "imagegen")]["setting"] == "off" and rows[("codex", "imagegen")]["status"] == "applied"
     assert body["data"]["unsupported"] == ["antigravity"]
+
+
+def test_apply_refuses_a_settings_file_changed_after_the_plan(fake_repo, homefiles):
+    from nak.core import ops
+    s, _ = homefiles
+    policy(fake_repo, POLICY)
+    st, p = ops.make_plan()
+    s.write_text(s.read_text().replace("dark", "light"))
+    with pytest.raises(Exception) as e:
+        ops.apply(p)
+    assert e.value.code == "stale_plan" and "dark" not in s.read_text()
+
+
+def test_broken_policy_shows_no_file_steps(fake_repo, homefiles, nak):
+    """With builtins.toml broken, the plan must not show nak's keys being removed."""
+    policy(fake_repo, POLICY)
+    nak("apply", "--yes")
+    policy(fake_repo, "[claude]\noverrides = { x = 1 }\n")
+    code, out, _ = nak("plan", "--json")
+    body = json.loads(out)
+    assert code == 1 and body["ok"] is False
+    from nak.core import ops
+    st, p = ops.make_plan()
+    assert p.errors and p.files == []

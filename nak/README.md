@@ -7,15 +7,20 @@ The `nak` tool: a Python package with one core and two front-ends, a CLI and a t
 ```
 nak/
 ├── core/
-│   ├── state.py      # reads repo + agent folders + settings → one in-memory model
+│   ├── state.py      # reads repo + agent folders → one in-memory model
 │   ├── status.py     # which agents are installed and signed in (each agent's `auth` command)
 │   ├── session.py    # nak run: a profile's skills for one session (flags per agent)
-│   ├── ops.py        # enable, disable, profile, sync, update, deprecate, mcp, plugins
-│   ├── plan.py       # builds the pending plan; apply, lock file, change journal, undo
+│   ├── ops.py        # every command's logic; the CLI and TUI call only this
+│   ├── plan.py       # builds the pending plan (links + file steps); apply, lock, journal, undo
+│   ├── files.py      # file steps: nak's own keys, blocks, generated files and lines in agents' files
+│   ├── wants.py      # what the repo wants in agents' files (builtins.toml, later roles, hooks, ...)
+│   ├── lock.py       # skills.lock read/write and the content hash
+│   ├── vendor.py     # nak add / outdated / update (mirror, export, patch, diff, take, commit)
 │   ├── audit.py      # security checks (hidden Unicode, scripts, network, hooks, hashes)
-│   ├── test.py       # runs agents headless against tests.yaml
-│   └── writers/      # one module per agent: symlinks, settings merge, generated files
+│   ├── skilltest.py  # nak test: runs agents headless against tests.yaml (rules in liveproof.py)
+│   └── retire.py     # nak deprecate / restore, for skills and agents
 ├── cli.py            # argparse → core.ops
+├── liveproof.py      # how a skill is proven loaded from each agent's event stream
 └── tui/              # Textual app → core.ops
 ```
 
@@ -26,7 +31,7 @@ nak/
 - **Pending changes (TUI).** `ops.preview([Change(skill, on, agent)])` works out the new `~/.config/nak/enabled` text and its plan without writing anything; `ops.apply_changes(preview)` writes that file and applies the plan together under nak's lock, and refuses if the file or the agents' folders changed since the preview (the plan applied is the plan shown). If applying fails, the file is put back. `nak enable` / `disable` use the same line editing and write straight away.
 - **TUI helpers.** `ops.history()` (journal entries, which one `nak undo` reverts next), `ops.save_profile(name)` (this machine's active set as a new `profiles/<name>.txt`; never overwrites; lists skills that are on for only some agents), `ops.fingerprint()` (file times and names of everything nak shows; the TUI polls it to refresh).
 - **Back up before writing** any agent's own file; record every apply in the journal so `nak undo` works.
-- **Merge, never overwrite** agent settings files; touch only keys `nak` owns.
+- **Merge, never overwrite** agent settings files; touch only keys `nak` owns. Every write to an agent's own file is a file step (`files.py`) in one of four shapes: JSON keys and list items (what nak set is recorded in `~/.local/state/nak/owned.json`, itself written as a step so undo restores it), a marked block in a TOML file (validated with `tomllib`; a clash is a conflict), a generated file carrying a marker line, or one line in a text file. A value the user set is never overwritten (conflict); one nak set but the user changed is left alone and released. `wants.py` turns the repo (`builtins.toml`, and later roles, hooks, permissions, instructions and MCP) into those wants, using `targets.toml` keys to know how each agent takes each kind. A broken input stops the whole plan, and then no file steps are shown.
 - **Never replace an agent's built-in system prompt.** Writers have no code path for Claude Code's `--system-prompt` / output styles or Codex's `instructions` / `model_instructions_file`. `audit` flags these keys in any config `nak` merges; `doctor` warns if one is set on the machine.
 - **Empty `instructions/global.md` = write nothing** to `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`. Existing files get only `nak`'s import line added or removed.
 - **Only remove what `nak` added** (links pointing into the repo, copies with its `.nak-copy` marker, servers and hooks it recorded).
@@ -34,7 +39,7 @@ nak/
 
 ## Adding an agent
 
-Add a module in `core/writers/` implementing links, settings merge, roles and hooks for that agent, plus its section in `targets.toml`. Nothing outside `writers/` should know agent-specific details.
+Add its section to `targets.toml`. Agent-specific behaviour is chosen by keys there (`builtins`, `session_add`, `project_skills`, ...), each naming one of the shapes `wants.py`, `session.py` and `skilltest.py` know. A new shape means a new value for that key and its code in that module, not a module per agent.
 
 ## Development
 
@@ -47,7 +52,7 @@ python -m venv .venv
 .venv/Scripts/python -m pytest -m live               # also run the real agents
 ```
 
-Runtime uses the standard library only. Tests live next to the code they test (`nak/core/test_paths.py` tests `nak/core/paths.py`).
+Runtime needs only the standard library and PyYAML (for `tests.yaml`, hooks, MCP and role frontmatter); Textual is the optional TUI extra. Tests live next to the code they test (`nak/core/test_paths.py` tests `nak/core/paths.py`).
 
 **Every path goes through `nak/core/paths.py`.** `NAK_HOME` (or `--home`) replaces `~`, and `NAK_REPO` (or `--repo`) points at another checkout. Never call `Path.home()` or `expanduser()` anywhere else, or the test isolation below breaks.
 

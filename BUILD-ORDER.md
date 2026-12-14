@@ -116,23 +116,25 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 - Two design changes: roles are generated per agent (neutral tool and model names must be mapped), not linked. Hooks run through `python -m nak hook <name> --agent <id>`, which runs the script and turns its exit code into that agent's block convention.
 
 **Phase 4: vendor pipeline + testing.** *Done when* `nak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
-1. [ ] PyYAML runtime dependency.
-2. [ ] `skills.lock` read/write. Content hash over a skill's files with line endings normalized, so Windows and Linux checkouts hash the same.
-3. [ ] `nak audit <skill>`: findings marked block / confirm / info.
+1. [x] PyYAML runtime dependency.
+2. [x] `skills.lock` read/write (`nak/core/lock.py`; adds `owner` and optional `track`). The lock's `agents` list limits linking. Content hash over a skill's files with line endings normalized, so Windows and Linux checkouts hash the same.
+3. [x] `nak audit <skill> | <folder> | --vendor`: findings marked block / confirm / info. Its first run found literal invisible characters in nak's own source (an editor had written escapes as characters); fixed, and a test keeps `nak/`, `core/` and `profiles/` clean.
    - Block: hidden Unicode; hash mismatch with the lock.
    - Confirm: scripts, shell commands in the instructions, network calls, pipe-to-shell, base64, eval, writes outside the folder, shipped hooks, keys that replace a system prompt.
-4. [ ] `nak add <repo> --skill <path> [--agents a,b] [--ref R]`: clone into `~/.cache/nak/repos/`, audit, copy into `vendor/<owner>/<skill>`, write the lock, commit.
-5. [ ] `nak outdated`: upstream moved past `ref`; repo or path gone.
-6. [ ] `nak update <skill>`: diff, audit, `nak test` on the new version in a scratch project; on confirm, copy, reapply `patches/<skill>.patch` (`git apply`; clean stop if it fails), update the lock, commit.
-7. [ ] `nak test <skill> [--agent X]`: `tests.yaml` through `nak/liveproof.py` with controls, in a scratch project.
-8. [ ] `nak deprecate <skill> --reason [--replaced-by]` (moves it, writes `DEPRECATED.md`, swaps profiles); `nak deprecate --agent <name>` (moves `agents/<name>/`, drops its `targets.toml` section as text); `nak restore`; `nak list --deprecated` with date, reason, replacement.
-9. [ ] Fixtures: a local git repo as upstream; a vendor skill with a planted U+200B. Live: `nak test kit-canary` in all three agents.
+4. [x] `nak add <repo> --skill <path> [--agents a,b] [--ref R] [--owner o]`: clone into `~/.cache/nak/repos/`, audit, copy into `vendor/<owner>/<skill>`, write the lock, commit.
+5. [x] `nak outdated`: `current` / `behind` (commits touching the skill's folder only) / `path_gone` / `source_gone`; follows `track`.
+6. [x] `nak update <skill>`: diff, audit, `nak test` on the new version in a scratch project; on confirm, copy, reapply `patches/<skill>.patch` (`git apply`; clean stop if it fails), update the lock, commit.
+7. [x] `nak test <skill> [--agent X]`: `tests.yaml` through `nak/liveproof.py` with controls, in a scratch project.
+8. [x] `nak deprecate <skill> --reason [--replaced-by]` (moves it, writes `DEPRECATED.md`, swaps profiles); `nak deprecate --agent <name>` (moves `agents/<name>/`, drops its `targets.toml` section as text); `nak restore`; `nak list --deprecated` with date, reason, replacement.
+9. [x] Fixtures: a local git repo as upstream (in the fast tests); planted hidden characters (U+200B on add, U+2066/U+2069 on update) blocked before anything is written or tested. Live (`nak/test_live_nak_test.py`): `nak test kit-canary` passes in Claude Code, Codex and Antigravity (each prompt plus the control), and a deliberately wrong `tests.yaml` fails in all three.
+   - Fast tests: 15 lock, 46 audit, 24 nak test, 37 vendor, 19 deprecate/restore. Planted bugs: 12/12 lock, 22/22 audit (2 redundant checks removed), 18/18 nak test (1 redundant), 23/23 vendor (2 redundant), 12/12 deprecate/restore.
 
 **Phase 5: built-in policy.** *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
-1. [ ] Spike: Claude `skillOverrides`, Codex `[[skills.config]]` for system skills, any Antigravity control.
-2. [ ] File steps in the plan: a writer turns a file's current text into its new text; the plan shows them; apply backs up and journals; undo restores. Claude: JSON merge of nak's keys only. Codex: a block nak owns in `config.toml`, validated with `tomllib`. What nak owns is recorded so it removes only its own.
-3. [ ] `builtins.toml`, `nak list --builtin`, "restart \<agent\>" notes in the plan and the TUI.
-4. [ ] Live: a bundled skill set to `off` disappears; every other key byte-identical.
+1. [x] Spike (2026-12-14): Claude Code 2.1.316 with a scratch `CLAUDE_CONFIG_DIR` (a copy of `.credentials.json`) honours `skillOverrides` (`off` drops it from the init event's skills; `user-invocable-only` keeps it listed). Codex 0.153.4: `[[skills.config]] name = …, enabled = false` in the user `config.toml` drops a system skill (a `path` to its `SKILL.md` works too, a folder path doesn't), and `[skills.bundled] enabled = false` works in the user file. Antigravity 1.5.30: no skills in its init event, no setting; unsupported.
+2. [x] File steps in the plan (`nak/core/files.py`, wants from `nak/core/wants.py`): a writer turns a file's current text into its new text; the plan shows them; apply backs up and journals; undo restores. Claude: JSON merge of nak's keys only. Codex: a block nak owns in `config.toml`, validated with `tomllib`. What nak owns is recorded so it removes only its own.
+3. [x] `builtins.toml` (`targets.toml` `builtins` key per agent), `nak list --builtin` (applied / pending), plan text "take effect in new sessions" and a "(restart: new sessions)" note in the TUI's plan panel.
+4. [x] Live (`nak/test_live_builtins.py`, scratch `CLAUDE_CONFIG_DIR` / `CODEX_HOME`): `simplify` leaves Claude Code's session and `imagegen` leaves Codex's, the user's other keys unchanged; after `nak undo` the files are byte-identical and both are listed again.
+   - Fast tests: 21 files, 17 builtins. Planted bugs: 35/35 (files, plan, wants, CLI; 2 placeholders not counted).
 
 **Phase 6: roles + hooks.** *Done when* a fixture role runs read-only in Claude Code and Antigravity, runs in Codex, and a fixture hook blocks a command in each agent.
 1. [ ] Profiles as `profiles/<name>.toml` (`skills`, `mcp`, `tools`); `.txt` still works.
