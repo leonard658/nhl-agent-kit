@@ -16,6 +16,11 @@ Link modes: "symlink" (needs Developer Mode on Windows), "junction" (Windows,
 directories only, no special rights) and "copy" (a copy plus a marker, updated
 when the source changes). "auto" picks the first that works on this machine.
 
+Besides links, a plan holds file steps (nak/core/files.py): nak's own keys, blocks,
+generated files and lines in the agents' settings and config files, worked out from the
+repo by nak/core/wants.py. They are applied after the links, backed up first, and undone
+the same way.
+
 Every apply holds a lock, writes a journal step by step under
 ~/.local/state/nak/journal/, and moves anything it removes that can't be
 recreated (copies) into ~/.local/state/nak/backups/<id>/, so `undo` can revert
@@ -216,10 +221,23 @@ class Plan:
     errors: list = field(default_factory=list)      # state errors: apply refuses
     hashes: dict = field(default_factory=dict)      # source folder -> tree_hash, copy mode only
     orphans: list = field(default_factory=list)     # (folder, [names]) left by dropped agents; --prune removes
+    files: list = field(default_factory=list)       # files.FileStep: changes to agents' own files
+    file_conflicts: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)    # state.Problem from wants (shown, not blocking)
 
     @property
     def changes(self) -> list[Step]:
+        """Link changes (file changes are in .files)."""
         return [s for s in self.steps if s.action != "conflict"]
+
+    @property
+    def empty(self) -> bool:
+        return not self.changes and not self.files
+
+    @property
+    def count(self) -> int:
+        """Changes a person sees: links plus agents' files (not nak's own record)."""
+        return len(self.changes) + sum(1 for f in self.files if f.kind != "nak")
 
     @property
     def conflicts(self) -> list[Step]:
@@ -231,6 +249,9 @@ class Plan:
                 "conflicts": [s.to_dict() for s in self.conflicts],
                 "unchanged": [s.to_dict() for s in self.unchanged],
                 "orphans": [{"folder": str(f), "skills": n} for f, n in self.orphans],
+                "files": [f.to_dict() for f in self.files],
+                "file_conflicts": [c.to_dict() for c in self.file_conflicts],
+                "warnings": [{"code": w.code, "message": w.message} for w in self.warnings],
                 "errors": [{"code": e.code, "message": e.message} for e in self.errors]}
 
 
@@ -323,7 +344,12 @@ def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
     for s in steps:
         if s.action in ("create", "update") and s.kind == "copy":
             source_hash(s.source)
-    return Plan(repo, mode, steps, unchanged, list(st.errors), hashes, orphans)
+    from nak.core import files as filesmod, wants as wantsmod
+    w, problems = wantsmod.collect(st)
+    errors = list(st.errors) + [p for p in problems if p.level == "error"]
+    fsteps, fconflicts = filesmod.build(**w) if not errors else ([], [])
+    return Plan(repo, mode, steps, unchanged, errors, hashes, orphans, fsteps, fconflicts,
+                [p for p in problems if p.level == "warning"])
 
 
 def _same(a: Path | None, b: Path) -> bool:
@@ -471,28 +497,38 @@ def apply_locked(p: Plan) -> dict:
     """apply() for a caller that already holds lock()."""
     if p.errors:
         raise PlanError("state_errors", "fix these first: " + "; ".join(e.message for e in p.errors))
+    from nak.core import files as filesmod
     # Nothing may have changed since the plan was built.
     for s in p.changes:
         if not _matches(s.path, p.repo, s.current):
             raise PlanError("stale_plan", f"{s.path} changed since the plan was made; run nak plan again")
+    for f in p.files:
+        if not filesmod.matches(f):
+            raise PlanError("stale_plan", f"{f.path} changed since the plan was made; run nak plan again")
     rec = {"id": _new_id(), "repo": str(p.repo), "mode": p.mode,
-           "status": "running", "steps": [], "skipped": [s.to_dict() for s in p.conflicts]}
-    if not p.changes:
+           "status": "running", "steps": [], "skipped": [s.to_dict() for s in p.conflicts]
+           + [c.to_dict() for c in p.file_conflicts]}
+    if p.empty:
         rec["status"] = "nothing"
         return rec
     _write_journal(rec)
     created = {s.folder for s in p.changes if s.action in ("create", "update")}
     if created:
         _remember_folders(created)
+    where = None
     try:
         for s in p.changes:
+            where = s.path
             _apply_step(s, p, rec)
+        for f in p.files:
+            where = f.path
+            filesmod.apply_step(f, rec, backup_dir(), _log)
     except BaseException as e:
         rec["status"] = "partial"
         rec["error"] = f"{type(e).__name__}: {e}"
         _write_journal(rec)
         raise PlanError("apply_failed",
-                        f"stopped at {s.path}: {e}. The steps before it were applied; "
+                        f"stopped at {where}: {e}. The steps before it were applied; "
                         "nak undo reverts them") from e
     rec["status"] = "applied"
     _write_journal(rec)
@@ -555,13 +591,16 @@ def undo() -> dict:
             raise PlanError("nothing_to_undo", "there is no apply to undo")
         repo = Path(todo["repo"])
 
+        from nak.core import files as filesmod
         # What each path should look like now, from the last thing the apply did to it.
         final: dict[str, dict] = {}
         for op in todo["steps"]:
             final[op["path"]] = op
         for path, op in final.items():
             pth = Path(path)
-            if op["op"] == "create":
+            if op["op"] == "file":
+                ok = filesmod.undo_ready(op)
+            elif op["op"] == "create":
                 ok = _matches(pth, repo, _entry_from(op["entry"]))
             elif op["op"] == "remove":
                 ok = not os.path.lexists(pth)
@@ -573,7 +612,9 @@ def undo() -> dict:
 
         for op in reversed(todo["steps"]):
             pth = Path(op["path"])
-            if op["op"] == "create":
+            if op["op"] == "file":
+                filesmod.undo_op(op)
+            elif op["op"] == "create":
                 e = _entry_from(op["entry"])
                 if e.kind in LINK_KINDS:
                     _remove_link(pth)

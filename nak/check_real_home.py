@@ -149,7 +149,7 @@ def main(argv=None) -> int:
         return 1
     # Only new links (the default profile's framework skills, such as help, come along), and
     # kit-canary among them, so nothing already there can be disturbed and undo removes it all.
-    only_creates = all(s.action == "create" for s in p.steps)
+    only_creates = all(s.action == "create" for s in p.steps) and not p.files
     adds_canary = any(s.name == SKILL for s in p.steps)
     if not check(not p.errors and only_creates and adds_canary,
                  f"plan only adds new links, {SKILL} among them",

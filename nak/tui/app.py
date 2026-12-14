@@ -31,7 +31,12 @@ def plan_lines(plan) -> list[str]:
     for s in plan.steps:
         groups.setdefault((s.action, s.name), []).extend(s.agents)
     sign = {"create": "+ link  ", "remove": "- link  ", "update": "~ update", "conflict": "! skip  "}
-    return [f"{sign.get(a, a)} {name} → {', '.join(agents)}" for (a, name), agents in groups.items()]
+    out = [f"{sign.get(a, a)} {name} → {', '.join(agents)}" for (a, name), agents in groups.items()]
+    for f in plan.files:
+        if f.kind != "nak":
+            out.append(f"~ file    {f.path.name} → {', '.join(f.agents)} (restart: new sessions)")
+    out += [f"! skip    {c.path.name}: {c.message}" for c in plan.file_conflicts]
+    return out
 
 
 # ---------------------------------------------------------------- small screens
@@ -342,7 +347,7 @@ class NakApp(App):
         if self.preview is None:
             self.say("Nothing to apply: the pending changes can't be previewed.")
             return
-        if not self.preview["plan"].changes and self.preview["enabled"] == self.preview["base"]:
+        if self.preview["plan"].empty and self.preview["enabled"] == self.preview["base"]:
             self.say("Nothing to apply.")
             return
         try:
