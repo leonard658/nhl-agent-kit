@@ -257,11 +257,22 @@ A profile is a named active set for the **main** session (`profiles/web.txt`, `p
 
 | Agent | Add a skill for one session | Hide a linked skill for one session |
 | --- | --- | --- |
-| Claude Code | links it into `~/.local/state/nak/run/<agent>/<profile>/.claude/skills`, passes `--add-dir` | `--settings <file>` with `skillOverrides: {name: "off"}` |
+| Claude Code | links it into a session folder's `.claude/skills`, passes `--add-dir <folder>` | `--settings <folder>/settings.json` with `skillOverrides: {name: "off"}` |
 | Codex | can't (it would need a second `CODEX_HOME`, i.e. a copy of the sign-in) | `-c 'skills.config=[{name="<name>",enabled=false}]'` |
 | Antigravity | can't (no documented setting) | can't |
 
 Checked live 2026-12-14; `targets.toml` records each agent's mechanism (`session_add`, `session_remove`). Codex's own `--profile` layers config, not skills, so it doesn't help here.
+
+**How sessions stay apart.** Each agent keeps its one real config folder, so history, memory, project trust, MCP servers and sign-in work as usual. A `nak run` session's skill set is only its own launch flags, so several sessions with different profiles can run side by side. Two safeguards keep that safe:
+
+- **Session folders are named after their exact contents.** The name is a hash of the added skills (with their source folders) and the hidden ones: `~/.local/state/nak/run/<agent>/<hash>/`, holding `skills.json` (what it's for), `settings.json` and `.claude/skills/`. Different skill sets never share a folder, and two profiles with the same set do.
+- **Setting up a folder changes only what differs**, under nak's lock. Starting a session leaves a correct folder untouched, so it never disturbs a session already running from it. A missing, wrong or leftover entry is repaired. Anything nak didn't make stops the run.
+
+Folders not started for 30 days are removed on the next `nak run` for that agent, but only if they hold nothing except nak's own entries.
+
+**Applied only through launch flags, with one exception.** For Claude Code a `nak run` profile is purely the session's flags; plain `claude` sessions are untouched. Codex can only hide skills per session, so its profile must be a subset of what's linked. A plain `codex` session sees everything linked in `~/.agents/skills`, which is also shared with other tools. A possible later design links every skill for Codex, hides the extras with nak-written `[[skills.config]]` entries in `~/.codex/config.toml`, and enables a profile's skills with `-c`. That would let plain Codex sessions depend on `config.toml`, and it needs two things first: proof that `-c skills.config` adds to the file's entries rather than replacing them, and the phase 5 settings writer.
+
+**Left alone on purpose.** Changing the global skill set (`nak apply`) or editing the repo while sessions run reaches those sessions through the links. You control when that happens, and the worst case is a session seeing one skill more or fewer than its profile says. Copied skills (Antigravity, or copy mode) are refreshed the next time a session using them starts.
 
 ---
 

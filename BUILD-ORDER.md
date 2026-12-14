@@ -68,6 +68,10 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - [ ] `nak` is not on PATH on this machine yet (venv install). `help` can't work in real sessions until it is: add `.venv/Scripts` to the user PATH, or `pipx install -e .`.
    - [ ] Not checked: whether Codex's `-c skills.config=[...]` replaces or adds to `[[skills.config]]` entries in the user's own config.toml (nak run would drop the user's own disables for that session if it replaces them).
    - [ ] `nak run` is proven in print mode (`-p`, `debug prompt-input`); an interactive session was not driven by a test.
+   - [x] Session folders named by a hash of exactly what they hold, set up incrementally under nak's lock, pruned after 30 days unused (2026-12-14). 9 new tests; 13/13 planted bugs caught; step 5's 18 re-run, 18/18.
+   - [ ] Phase 5 candidate: Codex all-linked mode (every skill linked, extras hidden by nak-written `[[skills.config]]` in config.toml, a profile's skills enabled with `-c`). First prove `-c skills.config` adds to the file's entries instead of replacing them (`codex debug prompt-input`).
+
+**Phase 3 note (from 2026-12-14):** the TUI gets a launcher: pick an agent and a profile, or tick individual skills for a one-off set, and start the agent. Needs `nak run` to take an ad-hoc set (e.g. `--with a,b --without c`; the hash-named folders already fit), and the TUI to hand the terminal to the agent (Textual's `App.suspend()`) and come back when it exits. Unsupported combinations (Codex adding, Antigravity anything) are greyed out with the reason from `ops.run(..., dry_run=True)`.
 7. [x] Live proof `nak/test_live_run.py`: Claude with `kit-swap` (library probe present and used, kit-canary and help gone); Codex with `kit-narrow` (kit-canary gone, help present) and `kit-swap` refused; Antigravity refused.
 8. [x] Docs: root README (Profiles, CLI reference, `nak run`, setup: `nak` must be on PATH for `help`), `profiles/`, `core/`, `nak/` READMEs, `targets.toml` comments.
 9. [x] Proof artifact: every test, planted bug and live run from this phase (https://claude.ai/artifact/75aqR2b8JBFgHhQFzgwciN, private).

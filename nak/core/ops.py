@@ -223,6 +223,8 @@ def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
         return out
     cmd = sessmod.command(a, s, extra)
     sessmod.prepare(s, a, now.repo)
+    with planmod.lock():
+        out["pruned"] = [str(p) for p in sessmod.prune(agent, now.repo, keep=s.session_dir)]
     out["exit_code"] = subprocess.run(cmd).returncode      # the agent gets this terminal
     return out
 

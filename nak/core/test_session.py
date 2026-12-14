@@ -6,6 +6,8 @@ nak/test_live_run.py.
 import json
 import os
 import subprocess
+import time
+from pathlib import Path
 
 import pytest
 
@@ -39,15 +41,17 @@ def world(fake_repo, fake_home):
     return fake_repo
 
 
-def run_dir(home, agent, profile):
-    return home / ".local" / "state" / "nak" / "run" / agent / profile
+def runs(home, agent=None):
+    base = home / ".local" / "state" / "nak" / "run"
+    return base / agent if agent else base
 
 
 # ---------------------------------------------------------------- what the session gets
 
 def test_claude_swap_adds_and_hides(world, fake_home):
     d = ops.run("claude", "swap", dry_run=True)
-    folder = run_dir(fake_home, "claude", "swap")
+    folder = Path(d["session_dir"])
+    assert folder.parent == runs(fake_home, "claude") and len(folder.name) == 16
     assert (d["add"], d["remove"], d["keep"]) == (["lib-skill"], ["help", "kit-canary"], [])
     assert d["flags"] == ["--add-dir", str(folder), "--settings", str(folder / "settings.json")]
     assert d["settings"] == {"skillOverrides": {"help": "off", "kit-canary": "off"}}
@@ -56,7 +60,7 @@ def test_claude_swap_adds_and_hides(world, fake_home):
 
 def test_claude_narrow_only_hides(world, fake_home):
     d = ops.run("claude", "narrow", dry_run=True)
-    folder = run_dir(fake_home, "claude", "narrow")
+    folder = Path(d["session_dir"])
     assert (d["add"], d["remove"], d["keep"]) == ([], ["kit-canary"], ["help"])
     assert d["flags"] == ["--settings", str(folder / "settings.json")]
 
@@ -81,7 +85,7 @@ def test_unsupported_sessions_refuse(world, fake_home, agent, profile, word):
     assert e.value.code == "session_unsupported"
     assert f"can't {word} skills for one session" in e.value.message
     assert f"nak profile {profile}" in e.value.message           # points at the global switch
-    assert not (fake_home / ".local" / "state" / "nak" / "run").exists()
+    assert not runs(fake_home).exists()
 
 
 def test_unsupported_for_the_current_profile_says_apply(fake_repo, fake_home):
@@ -163,7 +167,7 @@ def launched(monkeypatch):
 
 def test_run_writes_session_folder_then_starts_agent(world, fake_home, launched):
     d = ops.run("claude", "swap", ["-p", "hi"])
-    folder = run_dir(fake_home, "claude", "swap")
+    folder = Path(d["session_dir"])
     assert launched == [["/bin/claude", *d["flags"], "-p", "hi"]]
     assert d["exit_code"] == 7
     link = folder / ".claude" / "skills" / "lib-skill"
@@ -171,6 +175,8 @@ def test_run_writes_session_folder_then_starts_agent(world, fake_home, launched)
     assert e.owned and (link / "SKILL.md").read_text().startswith("---\nname: lib-skill")
     assert json.loads((folder / "settings.json").read_text()) == {"skillOverrides": {"help": "off", "kit-canary": "off"}}
     assert sorted(p.name for p in (folder / ".claude" / "skills").iterdir()) == ["lib-skill"]
+    assert json.loads((folder / "skills.json").read_text()) == {"agent": "claude", "add": ["lib-skill"],
+                                                               "remove": ["help", "kit-canary"]}
 
 
 def test_agent_folders_are_never_touched(world, fake_home, launched):
@@ -183,20 +189,123 @@ def test_agent_folders_are_never_touched(world, fake_home, launched):
     assert snap() == before
 
 
-def test_rerun_replaces_old_links_and_settings(world, fake_repo, fake_home, launched):
-    ops.run("claude", "swap")
-    folder = run_dir(fake_home, "claude", "swap")
+def skills_in(folder):
+    return sorted(p.name for p in (folder / ".claude" / "skills").iterdir())
+
+
+def test_editing_a_profile_gives_a_new_folder_and_leaves_the_old_one(world, fake_repo, launched):
+    """A running session keeps its folder: a changed skill set never reuses it."""
+    old = Path(ops.run("claude", "swap")["session_dir"])
     add_skill(fake_repo, "core/other-skill")
-    add_profile(fake_repo, "swap", "other-skill", "help", "kit-canary")      # profile edited
-    ops.run("claude", "swap")
-    assert sorted(p.name for p in (folder / ".claude" / "skills").iterdir()) == ["other-skill"]
-    assert not (folder / "settings.json").exists()                        # nothing hidden now
+    add_profile(fake_repo, "swap", "other-skill", "help", "kit-canary")      # edited mid-session
+    new = Path(ops.run("claude", "swap")["session_dir"])
+    assert new != old
+    assert skills_in(new) == ["other-skill"] and not (new / "settings.json").exists()
+    assert skills_in(old) == ["lib-skill"] and (old / "settings.json").is_file()
     assert os.path.isdir(fake_repo / "core" / "lib-skill")                 # repo untouched
 
 
-def test_foreign_file_in_session_folder_stops_the_run(world, fake_home, launched):
+def test_same_skill_set_shares_a_folder_across_profiles(world, fake_repo):
+    add_profile(fake_repo, "swap2", "lib-skill")
+    a = ops.run("claude", "swap", dry_run=True)["session_dir"]
+    assert a == ops.run("claude", "swap2", dry_run=True)["session_dir"]
+    assert a != ops.run("claude", "narrow", dry_run=True)["session_dir"]
+    assert ops.run("claude", "same", dry_run=True)["session_dir"] is None
+
+
+def test_folder_key_depends_on_sources_and_hidden_set():
+    k = session.folder_key({"a": Path("/r1/core/a")}, ["x"])
+    assert k == session.folder_key({"a": Path("/r1/core/a")}, ["x"])
+    assert k != session.folder_key({"a": Path("/r2/core/a")}, ["x"])         # another checkout
+    assert k != session.folder_key({"a": Path("/r1/core/a")}, ["y"])
+    assert k != session.folder_key({"a": Path("/r1/core/a")}, [])
+    assert k != session.folder_key({}, ["a", "x"])
+
+
+def test_second_start_changes_nothing_in_a_correct_folder(world, launched, monkeypatch):
+    """Starting a session never disturbs one already running from the same folder."""
+    folder = Path(ops.run("claude", "swap")["session_dir"])
+    settings_mtime = (folder / "settings.json").stat().st_mtime_ns
+    calls = []
+    monkeypatch.setattr(planmod, "_create", lambda *a: calls.append(("create", a)))
+    monkeypatch.setattr(planmod, "_remove_link", lambda *a: calls.append(("remove", a)))
+    monkeypatch.setattr(session.shutil, "rmtree", lambda *a, **k: calls.append(("rmtree", a)))
     ops.run("claude", "swap")
-    stray = run_dir(fake_home, "claude", "swap") / ".claude" / "skills" / "stray"
+    assert calls == []
+    assert (folder / "settings.json").stat().st_mtime_ns == settings_mtime
+
+
+def test_wrong_entries_are_repaired_and_right_ones_kept(world, fake_repo, launched):
+    folder = Path(ops.run("claude", "swap")["session_dir"])
+    skills = folder / ".claude" / "skills"
+    mode = planmod.resolve_mode("auto")
+    planmod._remove_link(skills / "lib-skill")
+    planmod._create(mode, fake_repo / "core" / "help", skills / "lib-skill", None)   # points at the wrong skill
+    planmod._create(mode, fake_repo / "core" / "help", skills / "stale", None)       # left over
+    (folder / "settings.json").write_text("{}\n")                                    # damaged
+    ops.run("claude", "swap")
+    assert skills_in(folder) == ["lib-skill"]
+    assert planmod._same(planmod.read_entry(skills / "lib-skill", fake_repo.resolve()).target,
+                         (fake_repo / "core" / "lib-skill").resolve())
+    assert json.loads((folder / "settings.json").read_text()) == {"skillOverrides": {"help": "off", "kit-canary": "off"}}
+
+
+def test_stray_settings_in_an_add_only_folder_is_removed(world, fake_repo, launched):
+    """A folder that hides nothing must not carry a settings.json Claude would load."""
+    add_profile(fake_repo, "plus", "help", "kit-canary", "lib-skill")
+    folder = Path(ops.run("claude", "plus")["session_dir"])
+    assert not (folder / "settings.json").exists()
+    (folder / "settings.json").write_text('{"skillOverrides": {"help": "off"}}\n')
+    ops.run("claude", "plus")
+    assert not (folder / "settings.json").exists()
+
+
+def _age(folder, days):
+    t = time.time() - days * 86400
+    os.utime(folder / "skills.json", (t, t))
+
+
+def test_old_unused_folders_are_pruned(world, fake_repo, launched):
+    old = Path(ops.run("claude", "swap")["session_dir"])
+    mine = Path(ops.run("claude", "narrow")["session_dir"])
+    (mine / "notes.txt").write_text("mine\n")                            # something not nak's: kept
+    for d in (old, mine):
+        _age(d, planmod.KEEP_DAYS + 1)
+    add_skill(fake_repo, "core/other-skill")
+    add_profile(fake_repo, "other", "other-skill", "help", "kit-canary")
+    d = ops.run("claude", "other")
+    assert d["pruned"] == [str(old)] and not old.exists()
+    assert (fake_repo / "core" / "lib-skill" / "SKILL.md").is_file()    # removing the link never touched the repo
+    assert mine.is_dir() and Path(d["session_dir"]).is_dir()
+
+
+def test_recent_and_restarted_folders_are_kept(world, launched):
+    a = Path(ops.run("claude", "swap")["session_dir"])
+    _age(a, planmod.KEEP_DAYS + 1)
+    assert ops.run("claude", "swap")["pruned"] == []                      # started again: refreshed
+    assert time.time() - (a / "skills.json").stat().st_mtime < 60
+    assert ops.run("claude", "narrow")["pruned"] == []                     # a is recent now
+
+
+def test_setup_waits_for_other_nak_writers(world, fake_home, launched):
+    with planmod.lock():
+        with pytest.raises(CoreError) as e:
+            ops.run("claude", "swap")
+    assert e.value.code == "locked" and launched == []
+    assert not runs(fake_home).exists()                                     # nothing written while locked
+
+
+def test_prune_never_removes_the_folder_it_was_told_to_keep(world, fake_repo, launched):
+    a = Path(ops.run("claude", "swap")["session_dir"])
+    _age(a, planmod.KEEP_DAYS + 1)
+    with planmod.lock():
+        assert session.prune("claude", fake_repo.resolve(), keep=a) == []
+        assert session.prune("claude", fake_repo.resolve()) == [a]
+
+
+def test_foreign_file_in_session_folder_stops_the_run(world, fake_home, launched):
+    folder = Path(ops.run("claude", "swap")["session_dir"])
+    stray = folder / ".claude" / "skills" / "stray"
     stray.mkdir()
     with pytest.raises(CoreError) as e:
         ops.run("claude", "swap")
@@ -206,7 +315,7 @@ def test_foreign_file_in_session_folder_stops_the_run(world, fake_home, launched
 
 def test_dry_run_writes_nothing_and_starts_nothing(world, fake_home, launched):
     ops.run("claude", "swap", dry_run=True)
-    assert launched == [] and not (fake_home / ".local" / "state" / "nak" / "run").exists()
+    assert launched == [] and not runs(fake_home).exists()
 
 
 def test_missing_cli_is_an_error_before_writing(world, fake_home, monkeypatch, launched):
@@ -214,7 +323,7 @@ def test_missing_cli_is_an_error_before_writing(world, fake_home, monkeypatch, l
     with pytest.raises(CoreError) as e:
         ops.run("claude", "swap")
     assert e.value.code == "not_installed" and launched == []
-    assert not (fake_home / ".local" / "state" / "nak" / "run").exists()
+    assert not runs(fake_home).exists()
 
 
 def test_antigravity_with_its_own_set_just_starts(world, launched):

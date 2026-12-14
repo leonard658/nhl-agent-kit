@@ -8,8 +8,13 @@ rather than falling back to switching the global set.
 
   session_add    "add-dir"          link the skills into <dir>/.claude/skills and pass
                                     --add-dir <dir> (Claude Code)
-  session_remove "skill-overrides"  --settings '{"skillOverrides": {"<name>": "off"}}' (Claude Code)
+  session_remove "skill-overrides"  --settings <dir>/settings.json with {"skillOverrides": {"<name>": "off"}} (Claude Code)
                  "skills-config"    -c 'skills.config=[{name="<name>",enabled=false}]' (Codex)
+
+Session folders (<dir>) are run/<agent>/<hash of exactly what they hold>, so different
+skill sets never share one and sessions can run side by side. prepare() changes only
+what differs, so starting a session never disturbs one already using the folder.
+prune() removes folders not started for KEEP_DAYS.
 
 Checked live 2026-12-14: Claude Code 2.1.316 (both), Codex 0.153.4 (remove; adding
 would need a second CODEX_HOME, i.e. a copy of the sign-in). Antigravity 1.5.30 has
@@ -17,8 +22,11 @@ no documented setting for skills, so it has neither.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,6 +34,7 @@ from nak.core import plan as planmod
 from nak.core.errors import CoreError
 from nak.core.state import Agent, State
 
+MANIFEST = "skills.json"
 ADD_KINDS = ("add-dir",)
 REMOVE_KINDS = ("skill-overrides", "skills-config")
 
@@ -92,7 +101,7 @@ def build(now: State, target: State, agent_id: str) -> Session:
                         f"{agent.name} can't hide skills for one session (profile '{target.profile}' drops "
                         f"{', '.join(s.remove)}). {fix}.")
 
-    folder = run_dir() / agent_id / target.profile
+    folder = run_dir() / agent_id / folder_key({n: want[n].path for n in s.add}, s.remove)
     if s.add:                                               # add-dir
         s.session_dir = folder
         s.sources = {n: want[n].path for n in s.add}
@@ -108,33 +117,92 @@ def build(now: State, target: State, agent_id: str) -> Session:
     return s
 
 
+def folder_key(add: dict[str, Path], remove: list[str]) -> str:
+    """A session folder's name: a hash of exactly what it holds (added skills with their
+    source folders, hidden skills). Different skill sets never share a folder, so starting
+    one session can't change another that's running."""
+    body = json.dumps({"add": sorted((n, str(p)) for n, p in add.items()), "remove": sorted(remove)})
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
+def _write_if_changed(f: Path, text: str):
+    if f.is_file() and f.read_text(encoding="utf-8") == text:
+        return
+    tmp = f.with_name(f".{f.name}.nak-tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def _correct(path: Path, src: Path, repo: Path) -> bool:
+    e = planmod.read_entry(path, repo)
+    if e.kind in planmod.LINK_KINDS:
+        return planmod._same(e.target, src)
+    if e.kind == "copy":
+        return planmod._same(e.target, src) and e.hash == planmod.tree_hash(src)
+    return False
+
+
 def prepare(s: Session, agent: Agent, repo: Path) -> None:
-    """Write the session folder: settings.json (or none), and .claude/skills holding exactly
-    the added skills. Only nak's own links and copies are removed from it; anything else
-    there stops the run."""
+    """Bring the session folder to what it should hold, changing only what differs:
+    settings.json (skillOverrides) or none, .claude/skills with exactly the added skills,
+    and skills.json naming them. A session already using the folder sees no change unless
+    something was wrong (or a copied skill changed in the repo). Only nak's own links and
+    copies are removed; anything else there stops the run. Runs under nak's lock."""
     if s.session_dir is None:
         return
-    s.session_dir.mkdir(parents=True, exist_ok=True)
-    settings = s.session_dir / "settings.json"
-    if s.settings is not None:
-        settings.write_text(json.dumps(s.settings, indent=2) + "\n", encoding="utf-8")
-    elif settings.exists():
-        settings.unlink()
-    folder = s.session_dir / ".claude" / "skills"
-    folder.mkdir(parents=True, exist_ok=True)
-    mode = planmod.resolve_mode("auto")
-    if mode == "junction" and agent.config.get("junctions", True) is False:
-        mode = "copy"
-    for c in folder.iterdir():
-        e = planmod.read_entry(c, repo)
-        if not e.owned:
-            raise CoreError("session_dir_dirty", f"{c} wasn't made by nak; remove it and run again")
-        if e.kind == "copy":
-            shutil.rmtree(c)
-        else:
-            planmod._remove_link(c)
-    for name, src in s.sources.items():
-        planmod._create(mode, src, folder / name, None)
+    with planmod.lock():
+        s.session_dir.mkdir(parents=True, exist_ok=True)
+        settings = s.session_dir / "settings.json"
+        if s.settings is not None:
+            _write_if_changed(settings, json.dumps(s.settings, indent=2) + "\n")
+        elif settings.exists():
+            settings.unlink()
+        folder = s.session_dir / ".claude" / "skills"
+        folder.mkdir(parents=True, exist_ok=True)
+        mode = planmod.resolve_mode("auto")
+        if mode == "junction" and agent.config.get("junctions", True) is False:
+            mode = "copy"
+        for c in folder.iterdir():
+            if c.name in s.sources and _correct(c, s.sources[c.name], repo):
+                continue                                        # already right: leave it alone
+            e = planmod.read_entry(c, repo)
+            if not e.owned:
+                raise CoreError("session_dir_dirty", f"{c} wasn't made by nak; remove it and run again")
+            if e.kind == "copy":
+                shutil.rmtree(c)
+            else:
+                planmod._remove_link(c)
+        for name, src in s.sources.items():
+            if not os.path.lexists(folder / name):
+                planmod._create(mode, src, folder / name, None)
+        _write_if_changed(s.session_dir / MANIFEST, json.dumps(
+            {"agent": s.agent, "add": sorted(s.sources), "remove": s.remove}, indent=2) + "\n")
+        os.utime(s.session_dir / MANIFEST)                      # last used, for prune()
+
+
+def prune(agent_id: str, repo: Path, keep: Path | None = None, now: float | None = None) -> list[Path]:
+    """Remove session folders not started for KEEP_DAYS (by skills.json's time). Only
+    folders holding nothing but nak's own entries are removed; keep is never removed."""
+    base = run_dir() / agent_id
+    if not base.is_dir():
+        return []
+    cutoff = (now or time.time()) - planmod.KEEP_DAYS * 86400
+    gone = []
+    for d in base.iterdir():
+        manifest = d / MANIFEST
+        if d == keep or not d.is_dir() or not manifest.is_file() or manifest.stat().st_mtime > cutoff:
+            continue
+        skills = d / ".claude" / "skills"
+        entries = list(skills.iterdir()) if skills.is_dir() else []
+        if not all(planmod.read_entry(c, repo).owned for c in entries):
+            continue
+        if any(c.name not in (MANIFEST, "settings.json", ".claude") for c in d.iterdir()):
+            continue
+        for c in entries:
+            shutil.rmtree(c) if planmod.read_entry(c, repo).kind == "copy" else planmod._remove_link(c)
+        shutil.rmtree(d)
+        gone.append(d)
+    return gone
 
 
 def command(agent: Agent, s: Session, extra: list[str]) -> list[str]:
