@@ -48,6 +48,7 @@ class Evidence:
     triggered: bool = False             # loaded from the skill folder, per the rules above
     tool_calls: list = field(default_factory=list)
     raw: str = ""                       # the event stream, for logs
+    error: str = ""                     # the agent itself failed (not a skill result)
 
 
 # ---------------------------------------------------------------- helpers
@@ -134,10 +135,18 @@ def _read_events(proc, stop_types=("turn.completed", "turn.failed"), timeout=TIM
 
 # ---------------------------------------------------------------- Claude Code
 
-def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary") -> Evidence:
-    exe = _which("claude", env)
-    proc = _popen([exe, "-p", prompt, "--model", "haiku", "--tools", "Skill", "--strict-mcp-config",
-                   "--output-format", "stream-json", "--verbose"], cwd, env)
+def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary", tools: str = "Skill",
+           allowed: list[str] | None = None, cmd: list[str] | None = None) -> Evidence:
+    """tools: the only tools Claude gets. allowed: permission rules for them (headless runs
+    deny anything not allowed). cmd: start this instead of claude (e.g. `nak run claude ...`);
+    the print-mode flags are appended."""
+    flags = ["-p", prompt, "--model", "haiku", "--tools", tools, "--strict-mcp-config",
+             "--output-format", "stream-json", "--verbose"]
+    if allowed:
+        # dontAsk denies everything not allowed; otherwise read-only commands (ls, grep) are
+        # auto-approved, and a control run followed the skill links into the repo that way
+        flags += ["--permission-mode", "dontAsk", "--allowedTools", *allowed]
+    proc = _popen([*(cmd or [_which("claude", env)]), *flags], cwd, env)
     ev, lines = Evidence(), []
     try:
         for line, e in _read_events(proc, stop_types=("result",)):
@@ -160,9 +169,9 @@ def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary") -> Evid
 
 # ---------------------------------------------------------------- Antigravity
 
-def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path) -> Evidence:
+def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path, extra: list[str] | None = None) -> Evidence:
     exe = _which("agy", env)
-    proc = _popen([exe, "-p", prompt, "--output-format", "stream-json"], cwd, env)
+    proc = _popen([exe, "-p", prompt, "--output-format", "stream-json", *(extra or [])], cwd, env)
     ev, lines, want = Evidence(), [], norm(skill_md)
     try:
         for line, e in _read_events(proc, stop_types=()):
@@ -176,6 +185,8 @@ def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path) -> Evidence:
                     ev.triggered = True
             if e.get("event") == "result":
                 ev.reply = e["result"].get("response") or ""
+                if e["result"].get("status") == "ERROR":     # seen once: "plan model not specified"
+                    ev.error = e["result"].get("error") or "agent reported an error"
                 break
     finally:
         kill_tree(proc)
@@ -198,9 +209,11 @@ def codex_home(real_codex_dir: Path, scratch: Path) -> Path:
     return scratch
 
 
-def codex_listed(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary") -> list[str]:
-    """Skills folders Codex would show the model this skill from (no model call)."""
-    run = subprocess.run([_which("codex", env), "debug", "prompt-input", prompt], cwd=cwd, env=env,
+def codex_listed(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary",
+                 cmd: list[str] | None = None) -> list[str]:
+    """Skills folders Codex would show the model this skill from (no model call).
+    cmd: start this instead of codex (e.g. `nak run codex ... --`); the subcommand is appended."""
+    run = subprocess.run([*(cmd or [_which("codex", env)]), "debug", "prompt-input", prompt], cwd=cwd, env=env,
                          stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                          errors="replace", timeout=120)
     text = run.stdout.replace("\\n", "\n")
@@ -237,3 +250,68 @@ def codex(prompt: str, cwd: Path, env: dict, skill_md: Path, skills_folder: Path
         kill_tree(proc)
     ev.raw = "".join(lines)
     return ev
+
+
+# ---------------------------------------------------------------- following help to a library skill
+
+def _command(agent: str, name: str, args) -> str | None:
+    """The shell command in one tool call (as text, wrappers included), or None."""
+    if (agent, name) in (("claude", "Bash"), ("codex", "shell")):
+        return args.get("command", "")
+    if agent == "antigravity" and name == "run_command":
+        return json.dumps(args)
+    return None
+
+
+def commands(agent: str, ev: Evidence) -> list[str]:
+    """The shell commands an agent ran, in order."""
+    return [c for n, a in ev.tool_calls if (c := _command(agent, n, a)) is not None]
+
+
+def _reads(agent: str, name: str, args, skill_md: Path, cwd: Path) -> bool:
+    """Did this tool call read skill_md (the installed copy, not the repo's)?"""
+    want = norm(skill_md)
+    if agent == "antigravity":
+        return name == "read_file" and norm(args.get("Path", "")) == want
+    if agent == "codex" and name == "shell":
+        flat = re.sub(r"\\+", "/", args.get("command", ""))          # Codex doubles backslashes
+        found = re.findall(rf"[\w.:/-]*{re.escape(skill_md.parent.name)}/SKILL\.md", flat)
+        return any(norm(cwd / p) == want or norm(p) == want for p in found)
+    return False
+
+
+@dataclass
+class HelpChain:
+    help_loaded: bool = False       # help came from the agent's skill folder
+    listed: bool = False            # ran `nak list --library`
+    shown: bool = False             # ran `nak show <skill>`
+    in_order: bool = False          # help loaded, then list, then show
+    read_directly: bool = False     # opened <skill>/SKILL.md itself instead of asking nak
+    marker: bool = False
+
+    @property
+    def followed(self) -> bool:
+        return (self.help_loaded and self.listed and self.shown and self.in_order
+                and not self.read_directly and self.marker)
+
+
+def help_chain(agent: str, ev: Evidence, help_md: Path, skill: str, marker: str, cwd: Path) -> HelpChain:
+    """help must come first: an agent that can't be limited to some tools (Antigravity)
+    found `nak` on PATH by itself in a control run, so running nak alone proves nothing."""
+    def loads_help(n, a):
+        if agent == "claude":
+            return n == "Skill" and a.get("skill") == "help"
+        return _reads(agent, n, a, help_md, cwd)
+
+    def first(pred):
+        return next((i for i, (n, a) in enumerate(ev.tool_calls) if pred(n, a)), None)
+
+    c = HelpChain()
+    i_help = first(loads_help)
+    i_list = first(lambda n, a: "nak list --library" in (_command(agent, n, a) or ""))
+    i_show = first(lambda n, a: f"nak show {skill}" in (_command(agent, n, a) or ""))
+    c.help_loaded, c.listed, c.shown = i_help is not None, i_list is not None, i_show is not None
+    c.in_order = c.help_loaded and c.listed and c.shown and i_help < i_list < i_show
+    c.read_directly = any(f"{skill}/skill.md" in _slashes(json.dumps(a)) for _, a in ev.tool_calls)
+    c.marker = marker in ev.reply
+    return c
