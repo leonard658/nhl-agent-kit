@@ -277,6 +277,28 @@ def cmd_disable(args):
     return _toggle(args, False)
 
 
+def audit_text(reports) -> str:
+    out = []
+    for r in reports:
+        out.append(f"audit {r['skill']} ({r['path']})")
+        for f in r["findings"]:
+            where = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
+            line = f"  {f['level'].upper():<8} {f['code']:<15} {where}  {f['message']}"
+            if f["text"]:
+                line += "\n" + " " * 27 + f["text"]
+            out.append(line.rstrip())
+        c = r["counts"]
+        out.append(f"  {c['block']} block, {c['confirm']} to confirm, {c['info']} info"
+                   + ("  -> BLOCKED" if r["blocked"] else ""))
+    return "\n".join(out) or "nothing to audit"
+
+
+def cmd_audit(args):
+    from nak.core import ops
+    d = ops.audit(args.skill, vendor_all=args.vendor)
+    return Result(d, audit_text(d["reports"]), EXIT_ERROR if d["blocked"] else EXIT_OK)
+
+
 TUI_VERSION = "8.2.8"            # the Textual version the TUI is tested with (pyproject's nak[tui])
 
 
@@ -296,7 +318,7 @@ def cmd_tui(args):
 
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
-         "run": cmd_run}
+         "run": cmd_run, "audit": cmd_audit}
 
 
 # ---------------------------------------------------------------- parser
@@ -340,7 +362,9 @@ COMMANDS = {
     "add":       ("Vendor a downloaded skill", lambda p: (p.add_argument("repo"), p.add_argument("--skill", required=True))),
     "outdated":  ("Vendor skills with upstream changes", lambda p: None),
     "update":    ("Diff + audit + test, then apply", lambda p: p.add_argument("skill")),
-    "audit":     ("Security checks", lambda p: p.add_argument("skill")),
+    "audit":     ("Security checks", lambda p: (
+                    p.add_argument("skill", nargs="?", help="a skill name or a folder"),
+                    p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),
     "test":      ("Check a skill triggers", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "deprecate": ("Retire a skill", lambda p: p.add_argument("skill")),
     "restore":   ("Bring back a retired skill", lambda p: p.add_argument("skill")),

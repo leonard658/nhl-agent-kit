@@ -142,7 +142,7 @@ def parse_frontmatter(text: str) -> dict[str, str] | None:
     > and | block scalars, plain values continued on indented lines, # comments.
     Nested mappings and lists come back as "".
     """
-    text = text.lstrip("﻿").replace("\r\n", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
     lines = text.split("\n")
     if not lines or lines[0].strip() != "---":
         return None
@@ -308,7 +308,7 @@ def _read_list(f: Path) -> list[tuple[int, str]]:
 
 def _parse_list(text: str) -> list[tuple[int, str]]:
     out = []
-    for n, line in enumerate(text.lstrip("﻿").splitlines(), 1):
+    for n, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
         line = line.split("#", 1)[0].strip()
         if line:
             out.append((n, line))

@@ -185,7 +185,7 @@ def test_agent_folder_not_in_targets_is_a_warning(fake_repo):
     ("---\nname: a\ndescription: >-\n  folded\n  lines\n---\n", "folded lines"),
     ("---\nname: a\ndescription: |\n  line one\n  line two\n---\n", "line one\nline two"),
     ("---\nname: a\ndescription: starts here\n  and continues\n---\n", "starts here and continues"),
-    ("﻿---\r\nname: a\r\ndescription: crlf and bom\r\n---\r\n", "crlf and bom"),
+    ("\ufeff---\r\nname: a\r\ndescription: crlf and bom\r\n---\r\n", "crlf and bom"),
 ])
 def test_frontmatter_values(text, expected):
     fm = parse_frontmatter(text)

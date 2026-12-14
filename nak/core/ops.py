@@ -379,6 +379,60 @@ def fingerprint() -> str:
     return h.hexdigest()
 
 
+# ---------------------------------------------------------------- audit
+
+def _audit_one(st: State, name: str, folder: Path, entries: dict) -> dict:
+    from nak.core import audit as auditmod
+    skill = st.skills.get(name) or st.deprecated.get(name)
+    expected = None
+    extra = []
+    if skill is not None and skill.source == "vendor":
+        e = entries.get(name)
+        if e is None:
+            extra.append(auditmod.Finding("block", "not_in_lock",
+                                          "vendor skill with no skills.lock entry: it didn't come through nak add"))
+        else:
+            expected = e.hash
+    findings = extra + auditmod.audit_folder(folder, expected)
+    counts = auditmod.summary(findings)
+    try:
+        shown = folder.relative_to(st.repo).as_posix()
+    except ValueError:
+        shown = str(folder)
+    return {"skill": name, "path": shown, "findings": [f.to_dict() for f in findings], "counts": counts,
+            "blocked": counts["block"] > 0}
+
+
+def audit(target: str | None = None, vendor_all: bool = False) -> dict:
+    """Security checks (nak/core/audit.py) on one skill (by name, live or deprecated), a
+    folder (a path), or every vendor skill. Vendor skills are also checked against their
+    skills.lock hash. Reads only."""
+    from nak.core import lock as lockmod
+    st = load()
+    entries = lockmod.read(st.repo)
+    reports = []
+    if vendor_all:
+        for s in sorted([*st.skills.values(), *st.deprecated.values()], key=lambda s: s.name):
+            if s.source == "vendor":
+                reports.append(_audit_one(st, s.name, s.path, entries))
+        for name, e in sorted(entries.items()):
+            if name not in st.skills and name not in st.deprecated:
+                reports.append({"skill": name, "path": f"vendor/{e.owner}/{name}", "counts": {"block": 1, "confirm": 0, "info": 0},
+                                "blocked": True, "findings": [{"level": "block", "code": "missing", "file": "", "line": None, "text": "",
+                                                               "message": "in skills.lock but its folder is gone"}]})
+    elif target is None:
+        raise CoreError("no_target", "name a skill or a folder, or pass --vendor")
+    else:
+        skill = st.skills.get(target) or st.deprecated.get(target)
+        if skill is not None:
+            reports.append(_audit_one(st, skill.name, skill.path, entries))
+        elif Path(target).is_dir():
+            reports.append(_audit_one(st, Path(target).name, Path(target).resolve(), {}))
+        else:
+            raise CoreError("unknown_skill", f"no skill or folder named '{target}' (see nak list)")
+    return {"reports": reports, "blocked": any(r["blocked"] for r in reports)}
+
+
 # ---------------------------------------------------------------- run
 
 CUSTOM = "custom"
