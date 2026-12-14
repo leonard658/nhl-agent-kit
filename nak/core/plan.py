@@ -463,36 +463,41 @@ def _prune(now: float | None = None):
 # ---------------------------------------------------------------- apply
 
 def apply(p: Plan) -> dict:
+    with lock():
+        return apply_locked(p)
+
+
+def apply_locked(p: Plan) -> dict:
+    """apply() for a caller that already holds lock()."""
     if p.errors:
         raise PlanError("state_errors", "fix these first: " + "; ".join(e.message for e in p.errors))
-    with lock():
-        # Nothing may have changed since the plan was built.
-        for s in p.changes:
-            if not _matches(s.path, p.repo, s.current):
-                raise PlanError("stale_plan", f"{s.path} changed since the plan was made; run nak plan again")
-        rec = {"id": _new_id(), "repo": str(p.repo), "mode": p.mode,
-               "status": "running", "steps": [], "skipped": [s.to_dict() for s in p.conflicts]}
-        if not p.changes:
-            rec["status"] = "nothing"
-            return rec
-        _write_journal(rec)
-        created = {s.folder for s in p.changes if s.action in ("create", "update")}
-        if created:
-            _remember_folders(created)
-        try:
-            for s in p.changes:
-                _apply_step(s, p, rec)
-        except BaseException as e:
-            rec["status"] = "partial"
-            rec["error"] = f"{type(e).__name__}: {e}"
-            _write_journal(rec)
-            raise PlanError("apply_failed",
-                            f"stopped at {s.path}: {e}. The steps before it were applied; "
-                            "nak undo reverts them") from e
-        rec["status"] = "applied"
-        _write_journal(rec)
-        _prune()
+    # Nothing may have changed since the plan was built.
+    for s in p.changes:
+        if not _matches(s.path, p.repo, s.current):
+            raise PlanError("stale_plan", f"{s.path} changed since the plan was made; run nak plan again")
+    rec = {"id": _new_id(), "repo": str(p.repo), "mode": p.mode,
+           "status": "running", "steps": [], "skipped": [s.to_dict() for s in p.conflicts]}
+    if not p.changes:
+        rec["status"] = "nothing"
         return rec
+    _write_journal(rec)
+    created = {s.folder for s in p.changes if s.action in ("create", "update")}
+    if created:
+        _remember_folders(created)
+    try:
+        for s in p.changes:
+            _apply_step(s, p, rec)
+    except BaseException as e:
+        rec["status"] = "partial"
+        rec["error"] = f"{type(e).__name__}: {e}"
+        _write_journal(rec)
+        raise PlanError("apply_failed",
+                        f"stopped at {s.path}: {e}. The steps before it were applied; "
+                        "nak undo reverts them") from e
+    rec["status"] = "applied"
+    _write_journal(rec)
+    _prune()
+    return rec
 
 
 def _log(rec: dict, op: dict):

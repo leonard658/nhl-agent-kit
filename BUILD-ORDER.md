@@ -88,7 +88,7 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 Decisions: Textual is an optional extra (`pip install nak[tui]`, pinned to the tested version); core and CLI stay standard-library only, and bare `nak` without it prints how to install it. SSH and tmux are proven in WSL (Ubuntu 22.04) as the "server", over `ssh localhost`; this also covers symlink mode from phase 1.
 
 Steps (one commit each, fast tests + planted-bug checks for every code step):
-1. [ ] `ops.preview(changes)`: a plan for pending on/off changes without writing anything; `ops.apply_changes(changes)` writes `~/.config/nak/enabled` and applies under one lock. `nak enable` / `disable` unchanged.
+1. [x] `ops.preview(changes)`: a plan for pending on/off changes without writing anything; `ops.apply_changes(preview)` writes `~/.config/nak/enabled` and applies under one lock, refusing if the file or folders changed since the preview, and puts the file back if applying fails. `state.load(enabled=...)`, `plan.apply_locked`. `nak enable` / `disable` unchanged (same line editing). 23 tests; 17/17 planted bugs caught.
 2. [ ] `nak run <agent> [--profile X] --with a,b --without c`: one-off sets on top of a profile (or the machine's set); shown as profile `custom`. Unknown names refused.
 3. [ ] `ops.history()` (journal entries for the History tab), `ops.save_profile(name)` (current active set → `profiles/<name>.txt`, refuses to overwrite), `ops.fingerprint()` (mtimes of profiles, skills folders and nak's config files, for refresh).
 4. [ ] `nak/tui/` app skeleton: Textual extra in `pyproject.toml`, bare `nak` opens it, install hint without Textual; refresh when `ops.fingerprint()` changes (poll every 2 s).

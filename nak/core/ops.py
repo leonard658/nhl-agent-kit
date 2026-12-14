@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from nak.core import plan as planmod
@@ -18,8 +19,8 @@ from nak.core.plan import Plan
 from nak.core.state import State
 
 
-def load(profile: str | None = None) -> State:
-    return statemod.load(profile=profile)
+def load(profile: str | None = None, enabled: str | None = None) -> State:
+    return statemod.load(profile=profile, enabled=enabled)
 
 
 def _problems(st: State) -> list[dict]:
@@ -107,10 +108,26 @@ def _parse_line(line: str) -> tuple[str, str | None] | None:
     return body[0].lstrip("+-"), (body[1] if len(body) == 2 else None)
 
 
-def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
-    """Turn a skill on or off on this machine (all agents, or one). Doesn't touch agent
-    folders; run plan / apply afterwards. Rewrites only the lines about this skill."""
-    st = load()
+def _read_enabled() -> str:
+    f = _enabled_file()
+    return f.read_text(encoding="utf-8") if f.is_file() else ""
+
+
+def _write_enabled(text: str):
+    f = _enabled_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, encoding="utf-8")
+
+
+def _active(st: State, name: str, agents) -> dict[str, bool]:
+    return {a: name in [x.name for x in st.active[a]] for a in agents}
+
+
+def _toggle(text: str, name: str, on: bool, agent: str | None) -> tuple[str, dict]:
+    """The enabled file's text after turning a skill on or off (all agents, or one).
+    Pure: reads the repo, writes nothing. Changes only the lines about this skill: drops
+    them, and adds one line only if that's still needed."""
+    st = load(enabled=text)
     if agent is not None and agent not in st.agents:
         raise CoreError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(st.agents)})")
     if name not in st.skills:
@@ -126,38 +143,97 @@ def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
     if on and not targets:
         raise CoreError("wrong_agent", f"'{name}' can't be linked into any agent")
 
-    f = _enabled_file()
-    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+    lines = text.splitlines()
 
     def ours(line):
         parsed = _parse_line(line)
         return parsed is not None and parsed[0] == name and (agent is None or parsed[1] == agent)
 
+    def join(ls):
+        return "".join(l + "\n" for l in ls)
+
+    def satisfied(t):
+        return all(v == on for v in _active(load(enabled=t), name, targets).values())
+
     kept = [l for l in lines if not ours(l)]
     removed = len(lines) - len(kept)
-
-    def write(ls):
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("".join(l + "\n" for l in ls), encoding="utf-8")
-
-    def satisfied():
-        s2 = load()
-        return all((name in [x.name for x in s2.active[a]]) == on for a in targets)
-
-    before = {a: name in [x.name for x in st.active[a]] for a in targets}
+    new = join(kept) if removed else text
     added = None
-    if removed:
-        write(kept)
-    if not satisfied():
+    if not satisfied(new):
         added = ("" if on else "-") + name + (f" {agent}" if agent else "")
-        write(kept + [added])
-        if not satisfied():
-            write(lines)                                   # put it back as it was
+        new = join(kept + [added])
+        if not satisfied(new):
             raise CoreError("not_applied", f"couldn't turn '{name}' {'on' if on else 'off'}; "
-                                           f"check {f} for conflicting lines")
-    after = {a: name in [x.name for x in load().active[a]] for a in targets}
-    return {"skill": name, "on": on, "agent": agent, "changed": before != after,
-            "active": after, "line_added": added, "lines_removed": removed, "file": str(f)}
+                                           f"check {_enabled_file()} for conflicting lines")
+    before, after = _active(st, name, targets), _active(load(enabled=new), name, targets)
+    return new, {"skill": name, "on": on, "agent": agent, "changed": before != after,
+                 "active": after, "line_added": added, "lines_removed": removed}
+
+
+def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
+    """Turn a skill on or off on this machine (all agents, or one). Doesn't touch agent
+    folders; run plan / apply afterwards. Rewrites only the lines about this skill."""
+    old = _read_enabled()
+    new, info = _toggle(old, name, on, agent)
+    if new != old:
+        _write_enabled(new)
+    return {**info, "file": str(_enabled_file())}
+
+
+# ---------------------------------------------------------------- pending changes (TUI)
+
+@dataclass(frozen=True)
+class Change:
+    skill: str
+    on: bool
+    agent: str | None = None            # None: every agent
+
+
+def preview(changes: list[Change], mode: str = "auto") -> dict:
+    """What a list of pending on/off changes would do, writing nothing: the enabled file's
+    new text and the plan for it. Changes are applied in order (a later one wins).
+    Returns {"base", "enabled", "changes", "plan"}; pass the whole dict to apply_changes."""
+    base = _read_enabled()
+    text, results = base, []
+    for c in changes:
+        text, info = _toggle(text, c.skill, c.on, c.agent)
+        results.append(info)
+    return {"base": base, "enabled": text, "changes": results,
+            "plan": planmod.build(load(enabled=text), mode)}
+
+
+def _steps(p: Plan) -> list[dict]:
+    return [s.to_dict() for s in p.steps]
+
+
+def apply_changes(pv: dict) -> dict:
+    """Write a preview's enabled file and apply its plan, together under nak's lock.
+    Refuses if the enabled file or the agents' folders changed since the preview (the plan
+    shown must be the plan applied). If applying fails, the enabled file is put back; the
+    links already made stay in the journal, and nak undo reverts them."""
+    f = _enabled_file()
+    with planmod.lock():
+        if _read_enabled() != pv["base"]:
+            raise CoreError("stale_changes", f"{f} changed since the preview; preview again")
+        p = planmod.build(load(enabled=pv["enabled"]), pv["plan"].mode)
+        if p.errors:
+            raise CoreError("state_errors", "fix these first: " + "; ".join(e.message for e in p.errors))
+        if _steps(p) != _steps(pv["plan"]):
+            raise CoreError("stale_plan", "the agents' skills folders changed since the preview; preview again")
+        existed = f.is_file()
+        written = pv["enabled"] != pv["base"]
+        if written:
+            _write_enabled(pv["enabled"])
+        try:
+            rec = planmod.apply_locked(p)
+        except BaseException:
+            if written:
+                if existed:
+                    _write_enabled(pv["base"])
+                else:
+                    f.unlink()
+            raise
+    return {"changes": pv["changes"], "enabled_written": written, "file": str(f), "record": rec}
 
 
 # ---------------------------------------------------------------- profiles

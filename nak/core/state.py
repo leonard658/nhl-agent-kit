@@ -270,8 +270,12 @@ def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tup
 
 def _read_list(f: Path) -> list[tuple[int, str]]:
     """(line number, text) for each non-empty line, # comments removed."""
+    return _parse_list(f.read_text(encoding="utf-8"))
+
+
+def _parse_list(text: str) -> list[tuple[int, str]]:
     out = []
-    for n, line in enumerate(f.read_text(encoding="utf-8").lstrip("﻿").splitlines(), 1):
+    for n, line in enumerate(text.lstrip("﻿").splitlines(), 1):
         line = line.split("#", 1)[0].strip()
         if line:
             out.append((n, line))
@@ -297,7 +301,8 @@ def _check_name(name, where, skills, deprecated, problems) -> bool:
     return False
 
 
-def active_sets(repo, agents, skills, deprecated, profile, problems) -> dict[str, list[Skill]]:
+def active_sets(repo, agents, skills, deprecated, profile, problems,
+                enabled: str | None = None) -> dict[str, list[Skill]]:
     # wanted[agent] = set of names
     wanted = {a: set() for a in agents}
 
@@ -314,8 +319,10 @@ def active_sets(repo, agents, skills, deprecated, profile, problems) -> dict[str
                     wanted[a].add(line)
 
     ef = config_dir() / "enabled"
-    if ef.is_file():
-        for n, line in _read_list(ef):
+    if enabled is None and ef.is_file():
+        enabled = ef.read_text(encoding="utf-8")
+    if enabled is not None:
+        for n, line in _parse_list(enabled):
             where = f"{ef}:{n}"
             parts = line.split()
             off = parts[0].startswith("-")
@@ -350,13 +357,15 @@ def profile_names(repo: Path) -> list[str]:
     return sorted(f.stem for f in d.glob("*.txt") if f.is_file()) if d.is_dir() else []
 
 
-def load(repo: Path | None = None, profile: str | None = None) -> State:
+def load(repo: Path | None = None, profile: str | None = None, enabled: str | None = None) -> State:
     """profile: work out the active set for this profile instead of the selected one
-    (used to preview `nak profile <name>` and for `nak run --profile`)."""
+    (used to preview `nak profile <name>` and for `nak run --profile`).
+    enabled: the text of ~/.config/nak/enabled to use instead of the file (pending
+    changes, previewed before they're written)."""
     repo = (repo or paths.repo_root()).resolve()
     agents = load_agents(repo)
     problems: list[Problem] = []
     skills, deprecated = find_skills(repo, set(agents), problems)
     profile = profile or selected_profile()
-    active = active_sets(repo, agents, skills, deprecated, profile, problems)
+    active = active_sets(repo, agents, skills, deprecated, profile, problems, enabled)
     return State(repo, paths.home(), agents, skills, deprecated, profile, active, problems)
