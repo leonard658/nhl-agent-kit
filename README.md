@@ -665,7 +665,7 @@ should_not_trigger:
 
 No tool call may name the repo, and the agent's environment must not contain the repo's path (Codex found it through `PWD` and other variables). `nak/test_live_canary.py` implements this; `nak test` will reuse it.
 
-A library skill is proven the same way, through `help` (`nak/test_live_help.py`): help loaded from the skill folder (a `Skill` call, or a read of the installed `help/SKILL.md`), then `nak list --library`, then `nak show <skill>`, in that order, with no tool call opening the library skill's file, and the marker in the reply. Claude Code gets only `Skill` and `Bash`, with Bash limited to `nak` and `--permission-mode dontAsk`. Nothing of nak's may lie in the agent's workspace except the skill links.
+A library skill is proven the same way, through `help` (`nak/test_live_help.py`): help loaded from the skill folder (a `Skill` call, or a read of the installed `help/SKILL.md`), then `nak list --library`, then `nak show <skill>`, in that order, with no tool call opening the library skill's file, and the marker in the reply. Claude Code gets only `Skill` and `Bash`, with Bash allowed for `nak` and `--permission-mode dontAsk` (which still lets read-only built-ins such as `ls` and `find` run). Nothing of nak's may lie in the agent's workspace except the skill links.
 
 The control has `help` disabled. Claude Code and Codex must then never reach the library skill. Antigravity can't be limited to certain tools: in control runs it explored the workspace, read the `.nak-copy` marker of its kit-canary copy, ran `Get-Command nak` and used it. `nak` is meant to be on PATH, so that's allowed. It's also why the rule requires help to be loaded *before* `nak list`; running nak alone proves nothing.
 
@@ -702,7 +702,7 @@ A GitHub Actions workflow runs on every push and weekly:
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals (checked live: a role set to read-only still wrote a file under a workspace-write parent).
 - Codex hooks: `~/.codex/hooks.json` is parsed (a malformed file is reported), but no hook fired in a test, even with `--dangerously-bypass-hook-trust`. Hook trust state or a schema difference is the likely cause; settle it in phase 6 before relying on Codex hooks.
 - Agents with a shell look for things on their own. In tests, Codex and Claude Code found this repo with no skill installed and read the skill file directly, so a reply is never proof that a skill loaded (see [Testing skills](#testing-skills)).
-- Claude Code auto-approves read-only shell commands (`ls`, `grep`) even when `--allowedTools` names only others; add `--permission-mode dontAsk` to deny everything not allowed.
+- Claude Code auto-approves its read-only shell commands (`pwd`, `ls`, `find`, `grep`) even when `--allowedTools` names only others, and even with `--permission-mode dontAsk` (which does deny commands that would ask, such as `cat`). A headless run can't be kept from looking around; check its tool calls instead.
 - Codex's Windows sandbox (`[windows] sandbox = "elevated"`) runs commands as another user that can read the workspace but not the rest of the temp folder. An installed `nak.exe` runs fine; a helper in `%TEMP%` outside the workspace isn't found.
 - npm installs Claude Code and Codex as `.cmd` shims on Windows, so their arguments pass through cmd.exe. `nak run` passes Claude's settings as a file, not inline JSON, for that reason.
 

@@ -143,8 +143,9 @@ def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary", tools: 
     flags = ["-p", prompt, "--model", "haiku", "--tools", tools, "--strict-mcp-config",
              "--output-format", "stream-json", "--verbose"]
     if allowed:
-        # dontAsk denies everything not allowed; otherwise read-only commands (ls, grep) are
-        # auto-approved, and a control run followed the skill links into the repo that way
+        # dontAsk denies commands that would ask (cat was denied in a control run), but Claude
+        # Code's built-in read-only commands (pwd, ls, find) still run. The repo guard
+        # (mentions_repo) and an empty workspace are what keep a run honest, not this flag.
         flags += ["--permission-mode", "dontAsk", "--allowedTools", *allowed]
     proc = _popen([*(cmd or [_which("claude", env)]), *flags], cwd, env)
     ev, lines = Evidence(), []

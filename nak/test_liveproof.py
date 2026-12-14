@@ -120,8 +120,8 @@ def test_commands_only_counts_shell_tools():
 
 
 def test_claude_with_allowed_tools_denies_everything_else(monkeypatch):
-    """Without dontAsk, read-only shell commands are auto-approved; a control run followed
-    the skill links into the repo that way."""
+    """dontAsk denies commands that would ask for permission (read-only built-ins such as ls
+    still run; the repo guard covers those)."""
     seen = []
 
     class Done:

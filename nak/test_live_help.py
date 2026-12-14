@@ -14,7 +14,9 @@ Evidence (nak/liveproof.py help_chain), from the agent's own event stream:
   `nak show kit-library-probe`, no tool call opening kit-library-probe/SKILL.md or
   naming the repo, and the marker in the reply.
 
-Claude Code gets only the Skill and Bash tools, and Bash only for `nak` commands.
+Claude Code gets only the Skill and Bash tools; Bash is allowed for `nak` and runs in
+dontAsk mode, which denies other commands except Claude Code's read-only built-ins
+(pwd, ls, find still ran in a control). The repo guard covers those.
 Control: with help disabled (`nak disable help`) the agent must not show the library
 skill or print the marker (Claude, Codex; Antigravity found nak on PATH by itself, so its
 control only checks the evidence rule never credits help). help's should_not_trigger
