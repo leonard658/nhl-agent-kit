@@ -304,6 +304,7 @@ def test_dangling_owned_link_is_removed(fake_repo, fake_home, link_kind):
 
 # ---------------------------------------------------------------- per-agent junction opt-out
 
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
 def test_agent_that_skips_junctions_gets_a_copy(fake_repo, fake_home):
     p = build("junction")
     kinds = {s.agents: s.kind for s in p.steps}
@@ -321,6 +322,7 @@ def test_junction_opt_out_only_affects_junction_mode(fake_repo, fake_home, mode_
     assert plan.folder_mode(st, ("claude",), "junction") == "junction"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
 def test_junctions_default_to_allowed(fake_repo, fake_home):
     t = (fake_repo / "targets.toml").read_text()
     (fake_repo / "targets.toml").write_text(t.replace("junctions    = false", "junctions    = true"))
