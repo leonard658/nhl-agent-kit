@@ -356,7 +356,7 @@ def test_the_real_repo_loads_cleanly():
     st = state.load(REPO)
     assert st.errors == [], [p.message for p in st.errors]
     assert "kit-canary" in st.skills and "kit-library-probe" in st.skills
-    assert {a: names(v) for a, v in st.active.items()} == {a: ["help", "kit-canary"] for a in AGENT_IDS}
+    assert {a: names(v) for a, v in st.active.items()} == {a: ["help", "kit", "kit-canary"] for a in AGENT_IDS}
     for name in ("kit-narrow", "kit-swap"):                 # the fixture profiles load cleanly too
         assert state.load(REPO, profile=name).errors == []
     assert all(s.name != "kit-library-probe" for v in st.active.values() for s in v)   # library only

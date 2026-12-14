@@ -1,0 +1,10 @@
+# kit is framework machinery: the /kit command. It fires on /kit or an explicit
+# request to change the kit's skills or profile, never for finding or using a skill.
+should_trigger:
+  - "/kit"
+  - "/kit enable kit-library-probe"
+  - "Switch this machine's kit profile to kit-narrow"
+should_not_trigger:
+  - "run the kit canary check"
+  - "run the kit library probe check"
+  - "rename this variable to snake_case: userName = 1"

@@ -1,5 +1,6 @@
 # The active set when no profile is chosen. One skill name per line.
-# help is framework machinery (the library catalog). kit-canary is a test fixture,
+# help and kit are framework machinery (the library catalog, the /kit command). kit-canary is a test fixture,
 # kept until the real core skills are written.
 help
+kit
 kit-canary
