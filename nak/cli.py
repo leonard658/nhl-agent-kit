@@ -54,6 +54,7 @@ def _problems_text(problems) -> None:
 
 
 SYMBOL = {"create": "+", "update": "~", "remove": "-", "conflict": "!"}
+FILE_SYMBOL = {"create": "+", "update": "~", "delete": "-"}
 
 
 def _plan_text(p, repo: Path) -> str:
@@ -69,23 +70,32 @@ def _plan_text(p, repo: Path) -> str:
         if s.reason:
             line += f"  ({s.reason})"
         out.append(line)
-    if not p.steps:
+    if not p.steps and not [f for f in p.files if f.kind != "nak"] and not p.file_conflicts:
         out.append("  nothing to change")
+    shown = [f for f in p.files if f.kind != "nak"]
+    if shown:
+        out.append("Agents' files (take effect in new sessions):")
+    for f in shown:
+        who = ",".join(f.agents)
+        out.append(f"  {FILE_SYMBOL[f.action]} {f.action:<8} {_tilde(f.path)}  [{who}]")
+        out += [f"      {line}" for line in f.summary]
+    for c in p.file_conflicts:
+        out.append(f"  ! conflict {_tilde(c.path)}  [{','.join(c.agents)}]  {c.message}")
     for folder, names in p.orphans:
         out.append(f"  note: {_tilde(folder)} is no longer read by any agent but still has "
                    f"{', '.join(names)}; nak sync --prune removes them")
-    out.append(f"{len(p.changes)} to change, {len(p.conflicts)} conflict(s) skipped, "
+    out.append(f"{p.count} to change, {len(p.conflicts) + len(p.file_conflicts)} conflict(s) skipped, "
                f"{len(p.unchanged)} already correct")
     return "\n".join(out)
 
 
-def _confirm(args, n: int) -> bool:
+def _confirm(args, n: int, question: str | None = None) -> bool:
     if getattr(args, "yes", False):
         return True
     if args.json or not sys.stdin.isatty():
-        raise NakError("needs_yes", "not applying without confirmation; review nak plan, then add --yes")
+        raise NakError("needs_yes", "not going ahead without confirmation; review the output above, then add --yes")
     try:
-        answer = input(f"Apply {n} change(s)? [y/N] ")
+        answer = input(f"{question or f'Apply {n} change(s)?'} [y/N] ")
     except EOFError:                     # Windows reports the NUL device as a terminal
         answer = ""
     return answer.strip().lower() in ("y", "yes")
@@ -97,7 +107,20 @@ def cmd_list(args):
     from nak.core import ops
     which = next((w for w in ("enabled", "library", "builtin", "deprecated") if getattr(args, w)), None)
     if which == "builtin":
-        raise NakError("not_built", "`nak list --builtin` is not built yet (needs builtins.toml)", EXIT_NOT_BUILT)
+        d = ops.builtins()
+        if not args.json:
+            _problems_text(d["problems"])
+        rows = [(r["agent"], r["skill"], r["setting"], r["status"]) for r in d["builtins"]]
+        heads = ("AGENT", "BUILT-IN", "SETTING", "STATUS")
+        w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+        fmt = "  ".join(f"{{:<{x}}}" for x in w)
+        lines = [fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows] if rows else \
+            ["no built-in skill settings (builtins.toml)"]
+        if d["unsupported"]:
+            lines.append(f"no control for built-in skills: {', '.join(d['unsupported'])}")
+        if any(r["status"] != "applied" for r in d["builtins"]):
+            lines.append("pending ones take effect after nak apply, in new sessions")
+        return Result(d, "\n".join(lines))
     d = ops.list_skills(which)
     if not args.json:
         _problems_text(d["problems"])
@@ -107,6 +130,15 @@ def cmd_list(args):
             only = f" ({r['agent']} only)" if r["agent"] else ""
             return f"{r['name']}{only}: {r['description']}"
         text = "\n".join(line(r) for r in d["skills"]) or "(no library skills)"
+    elif which == "deprecated":
+        rows = [(r["name"], (r.get("deprecated") or {}).get("date") or "-",
+                 (r.get("deprecated") or {}).get("replaced_by") or "-",
+                 (r.get("deprecated") or {}).get("reason") or "-") for r in d["skills"]]
+        heads = ("SKILL", "RETIRED", "REPLACED BY", "REASON")
+        w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+        fmt = "  ".join(f"{{:<{x}}}" for x in w)
+        text = "\n".join([fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows]) \
+            if rows else "(no deprecated skills)"
     else:
         rows = [(r["name"], r["status"],
                  ",".join(r["active_for"]) if r["active_for"] else (f"{r['agent']} only" if r["agent"] else "-"),
@@ -155,7 +187,7 @@ def cmd_plan(args):
     from nak.core import ops
     st, p = ops.make_plan(_mode(args), getattr(args, "prune", False))
     if not args.json:
-        _problems_text(st.warnings)
+        _problems_text(st.warnings + p.warnings)
     if p.errors:
         if not args.json:
             print(_plan_text(p, st.repo))
@@ -168,20 +200,20 @@ def _apply_flow(args, prefix: list[str], extra: dict):
     st, p = ops.make_plan(_mode(args), getattr(args, "prune", False))
     text = "\n".join(prefix + [_plan_text(p, st.repo)])
     if not args.json:
-        _problems_text(st.warnings)
+        _problems_text(st.warnings + p.warnings)
     if p.errors:
         if not args.json:
             print(text)
         raise _state_errors(p, "not applying")
-    if not p.changes:
+    if p.empty:
         return Result({**extra, "plan": p.to_dict(), "applied": False}, text)
     if not args.json:
         print(text)                     # always show the plan before asking
-    if not _confirm(args, len(p.changes)):
+    if not _confirm(args, p.count):
         return Result({**extra, "plan": p.to_dict(), "applied": False}, "Cancelled; nothing changed.")
     rec = ops.apply(p)
     return Result({**extra, "plan": p.to_dict(), "applied": True, "journal": rec},
-                  f"Applied {len(p.changes)} change(s). nak undo reverts them.")
+                  f"Applied {p.count} change(s). nak undo reverts them.")
 
 
 def cmd_apply(args):
@@ -197,7 +229,7 @@ def cmd_sync(args):
 def cmd_undo(args):
     from nak.core import ops
     rec = ops.undo()
-    n = len([s for s in rec["steps"] if s["op"] != "mkdir"])
+    n = len([s for s in rec["steps"] if s["op"] != "mkdir" and s.get("kind") != "nak"])
     return Result(rec, f"Undid the apply from {rec['id']} ({n} change(s) reverted).")
 
 
@@ -230,7 +262,7 @@ def cmd_profile(args):
     else:
         head = f"Profile is now {args.name} (was {d['previous']})."
     tail = ""
-    if p.changes:
+    if not p.empty:
         tail = "Run nak apply to apply it."
         if d["changed"]:
             tail += (f" nak undo reverts links, not this choice; nak profile {d['previous']} switches back.")
@@ -299,6 +331,123 @@ def cmd_audit(args):
     return Result(d, audit_text(d["reports"]), EXIT_ERROR if d["blocked"] else EXIT_OK)
 
 
+def test_text(d) -> str:
+    out = [f"nak test {d['skill']}"]
+    for a, s in d["agents"].items():
+        if s["status"] != "ran":
+            out.append(f"  {a}: skipped ({s['detail']})")
+    for c in d["cases"]:
+        mark = {"passed": "PASS", "failed": "FAIL", "skipped": "SKIP"}[c["status"]]
+        prompt = c["prompt"] if len(c["prompt"]) <= 50 else c["prompt"][:47] + "..."
+        out.append(f"  {mark}  {c['agent']:<12} {c['kind']:<19} {prompt!r}  {c['detail']}")
+    if d["passed"] is None:
+        out.append("no tests ran (no agent installed and signed in)")
+    else:
+        out.append(f"{d['ran'] - d['failed']}/{d['ran']} passed" + (f"; event streams in {d['logs']}" if d["logs"] else ""))
+    return "\n".join(out)
+
+
+def cmd_test(args):
+    from nak.core import ops
+    d = ops.test_skill(args.skill, args.agent)
+    return Result(d, test_text(d), EXIT_ERROR if d["passed"] is False else EXIT_OK)
+
+
+def _candidate_text(c) -> str:
+    d = c.to_dict()
+    e = d["entry"]
+    out = [f"{d['kind']} {d['skill']}: {e['source']} {e['path']} at {e['ref'][:12]} -> {d['dest']}"]
+    if d["old"]:
+        out[0] += f" (now {d['old']['ref'][:12]})"
+    if e.get("agents"):
+        out.append(f"only for: {', '.join(e['agents'])}")
+    out += ["", "--- diff"] + (d["diff"] or ["(no changes)"])
+    out += ["", "--- audit"] + audit_text([{"skill": d["skill"], "path": d["dest"], "findings": d["findings"],
+                                            "counts": d["counts"], "blocked": d["blocked"]}]).splitlines()[1:]
+    if d["tests"] is not None:
+        out += ["", "--- tests (the new version, in the real agents)"]
+        if "note" in d["tests"]:
+            out.append(d["tests"]["note"])
+        else:
+            out += test_text({**d["tests"], "skill": d["skill"]}).splitlines()[1:]
+    return "\n".join(out)
+
+
+def _vendor_flow(args, c):
+    from nak.core import ops
+    try:
+        if c.note == "up to date":
+            return Result({"candidate": c.to_dict(), "taken": False}, f"{c.name} is up to date ({c.entry.ref[:12]}).")
+        text = _candidate_text(c)
+        if not args.json:
+            print(text)
+        if c.blocked:
+            raise NakError("audit_blocked", "the audit blocked this; nothing changed")
+        if c.tests and c.tests.get("passed") is False and not getattr(args, "force", False):
+            raise NakError("tests_failed", "the new version failed nak test; nothing changed (--force takes it anyway)")
+        if not _confirm(args, 1, f"Take {c.name} into vendor/ and commit?"):
+            return Result({"candidate": c.to_dict(), "taken": False}, "Cancelled; nothing changed.")
+        r = ops.vendor_take(c, force=getattr(args, "force", False))
+        hint = f"Not enabled; nak enable {c.name} turns it on." if c.kind == "add" else "nak apply relinks or recopies it."
+        return Result({"candidate": c.to_dict(), "taken": True, **r},
+                      f"{r['dest']} written, skills.lock updated; {r['commit_note']}. {hint}")
+    finally:
+        c.discard()
+
+
+def cmd_add(args):
+    from nak.core import ops
+    agents = _names(args.agents) or None
+    return _vendor_flow(args, ops.add_check(args.source, args.skill, args.ref, agents, args.owner))
+
+
+def cmd_update(args):
+    from nak.core import ops
+    return _vendor_flow(args, ops.update_check(args.skill, args.ref))
+
+
+def cmd_outdated(args):
+    from nak.core import ops
+    d = ops.outdated()
+    rows = [(r["skill"], r["status"], r["ref"][:12], (r["latest"] or "-")[:12], r["detail"]) for r in d["skills"]]
+    if not rows:
+        return Result(d, "no downloaded skills (skills.lock is empty)")
+    heads = ("SKILL", "STATUS", "PINNED", "UPSTREAM", "DETAIL")
+    w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+    fmt = "  ".join(f"{{:<{x}}}" for x in w)
+    lines = [fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows]
+    if any(r["status"] == "behind" for r in d["skills"]):
+        lines.append("nak update <skill> shows the diff, audit and tests before taking a new version.")
+    return Result(d, "\n".join(lines))
+
+
+def cmd_deprecate(args):
+    from nak.core import ops
+    if (args.skill is None) == (args.agent is None):
+        raise NakError("usage", "name a skill, or --agent <name>", EXIT_USAGE)
+    if args.agent:
+        d = ops.deprecate_agent(args.agent, args.reason)
+        return Result(d, f"Retired {args.agent}: its section left targets.toml (kept in {d['to']}/DEPRECATED.md)"
+                         f"{'; agents/' + args.agent + '/ moved there' if d['moved'] else ''}. "
+                         "nak sync --prune removes its links. Commit the change.")
+    d = ops.deprecate(args.skill, args.reason or "", args.replaced_by)
+    prof = ", ".join(f"{p} ({how})" for p, how in sorted(d["profiles"].items())) or "none"
+    return Result(d, f"Moved {d['from']} to {d['to']}. Profiles changed: {prof}. "
+                     "nak apply unlinks it. Commit the change.")
+
+
+def cmd_restore(args):
+    from nak.core import ops
+    if (args.skill is None) == (args.agent is None):
+        raise NakError("usage", "name a skill, or --agent <name>", EXIT_USAGE)
+    if args.agent:
+        d = ops.restore_agent(args.agent)
+        return Result(d, f"{args.agent} is back in targets.toml. nak plan shows what it links.")
+    d = ops.restore(args.skill)
+    back = f" and back in {', '.join(d['profiles'])}" if d["profiles"] else ""
+    return Result(d, f"{args.skill} is back at {d['to']}{back}. nak apply relinks it. Commit the change.")
+
+
 TUI_VERSION = "8.2.8"            # the Textual version the TUI is tested with (pyproject's nak[tui])
 
 
@@ -318,7 +467,8 @@ def cmd_tui(args):
 
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
-         "run": cmd_run, "audit": cmd_audit}
+         "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
+         "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore}
 
 
 # ---------------------------------------------------------------- parser
@@ -359,15 +509,26 @@ COMMANDS = {
                                    help="leave these skills out of the session (comma-separated)"),
                     p.add_argument("--dry-run", action="store_true", help="show the command; start nothing, write nothing"),
                     p.add_argument("agent_args", nargs="*", metavar="-- ARGS", help="passed to the agent after --"))),
-    "add":       ("Vendor a downloaded skill", lambda p: (p.add_argument("repo"), p.add_argument("--skill", required=True))),
+    "add":       ("Vendor a downloaded skill", lambda p: (
+                    p.add_argument("source", metavar="repo", help="github.com/owner/repo, owner/repo, a git URL or a local git folder"),
+                    p.add_argument("--skill", required=True, metavar="PATH", help="the skill's folder inside the repo"),
+                    p.add_argument("--ref", help="branch, tag or commit (default: the default branch)"),
+                    p.add_argument("--agents", action="append", metavar="AGENTS", help="only for these agents (comma-separated)"),
+                    p.add_argument("--owner", help="vendor/<owner>/ folder (default: from the source)"), _yes(p))),
     "outdated":  ("Vendor skills with upstream changes", lambda p: None),
-    "update":    ("Diff + audit + test, then apply", lambda p: p.add_argument("skill")),
+    "update":    ("Diff + audit + test, then apply", lambda p: (
+                    p.add_argument("skill"), p.add_argument("--ref", help="take this branch, tag or commit"),
+                    p.add_argument("--force", action="store_true", help="take it even if nak test fails"), _yes(p))),
     "audit":     ("Security checks", lambda p: (
                     p.add_argument("skill", nargs="?", help="a skill name or a folder"),
                     p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),
     "test":      ("Check a skill triggers", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
-    "deprecate": ("Retire a skill", lambda p: p.add_argument("skill")),
-    "restore":   ("Bring back a retired skill", lambda p: p.add_argument("skill")),
+    "deprecate": ("Retire a skill (or --agent)", lambda p: (
+                    p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="retire a whole agent instead"),
+                    p.add_argument("--reason", help="why (required for a skill; goes in DEPRECATED.md)"),
+                    p.add_argument("--replaced-by", metavar="SKILL", help="swap this skill into profiles instead"))),
+    "restore":   ("Bring back a retired skill (or --agent)", lambda p: (
+                    p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="bring back a retired agent"))),
     "doctor":    ("Health checks", lambda p: (
                     g := p.add_mutually_exclusive_group(),
                     g.add_argument("--quick", action="store_true"), g.add_argument("--ci", action="store_true"))),

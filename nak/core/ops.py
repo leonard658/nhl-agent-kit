@@ -47,9 +47,13 @@ def list_skills(which: str | None = None) -> dict:
             continue
         if which is None and status == "deprecated":
             continue                                    # hidden unless asked for
-        rows.append({"name": s.name, "status": status, "source": s.source, "agent": s.scope,
-                     "owner": s.owner, "active_for": active_for, "description": s.description,
-                     "path": s.path.relative_to(st.repo).as_posix()})
+        row = {"name": s.name, "status": status, "source": s.source, "agent": s.scope,
+               "owner": s.owner, "active_for": active_for, "description": s.description,
+               "path": s.path.relative_to(st.repo).as_posix()}
+        if s.deprecated:
+            from nak.core import retire
+            row["deprecated"] = retire.read_info(s.path)
+        rows.append(row)
     rows.sort(key=lambda r: r["name"])
     return {"profile": st.profile, "skills": rows, "problems": _problems(st)}
 
@@ -206,7 +210,7 @@ def preview(changes: list[Change], mode: str = "auto") -> dict:
 
 
 def _steps(p: Plan) -> list[dict]:
-    return [s.to_dict() for s in p.steps]
+    return [s.to_dict() for s in p.steps] + [f.to_dict() for f in p.files]
 
 
 def apply_changes(pv: dict) -> dict:
@@ -318,11 +322,13 @@ def history() -> dict:
     rows = []
     for r in recs:
         ops_ = [o for o in r.get("steps", []) if o.get("op") in ("create", "remove")]
+        written = [Path(o["path"]).as_posix() for o in r.get("steps", []) if o.get("op") == "file" and o.get("kind") != "nak"]
         rows.append({"id": r["id"], "when": _when(r["id"]), "status": r["status"],
                      "linked": [Path(o["path"]).name + " → " + Path(o["path"]).parent.as_posix()
                                 for o in ops_ if o["op"] == "create"],
                      "removed": [Path(o["path"]).name + " → " + Path(o["path"]).parent.as_posix()
                                  for o in ops_ if o["op"] == "remove"],
+                     "files": written,
                      "skipped": len(r.get("skipped", [])), "error": r.get("error"),
                      "undo_next": r["id"] == nxt})
     return {"entries": rows}
@@ -431,6 +437,127 @@ def audit(target: str | None = None, vendor_all: bool = False) -> dict:
         else:
             raise CoreError("unknown_skill", f"no skill or folder named '{target}' (see nak list)")
     return {"reports": reports, "blocked": any(r["blocked"] for r in reports)}
+
+
+# ---------------------------------------------------------------- test
+
+def test_skill(name: str, agent: str | None = None, folder: Path | None = None) -> dict:
+    """Run a skill's tests.yaml in the real agents (nak/core/skilltest.py). folder: test
+    this copy instead of the repo's (nak update tests the new version before taking it)."""
+    from nak.core import skilltest
+    st = load()
+    skill = st.skills.get(name) or st.deprecated.get(name)
+    if folder is None:
+        if skill is None:
+            raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
+        folder = skill.path
+    agents = {a: ag for a, ag in st.agents.items() if skill is None or skill.deprecated or skill.available_to(a)}
+    if agent is not None and agent in st.agents and agent not in agents:
+        raise CoreError("wrong_agent", f"'{name}' is only for {skill.scope}")
+    return skilltest.run_tests(name, folder, agents, repo=st.repo, only=agent)
+
+
+# ---------------------------------------------------------------- vendor (downloaded skills)
+
+def add_check(source: str, skill_path: str, ref: str | None = None, agents: list[str] | None = None,
+              owner: str | None = None):
+    """Fetch and audit a downloaded skill; writes nothing in the repo. Returns a Candidate
+    for add_take (call .discard() to drop it)."""
+    from nak.core import vendor
+    return vendor.prepare_add(load(), source, skill_path, ref, agents, owner)
+
+
+def update_check(name: str, ref: str | None = None, run_tests: bool = True):
+    """Fetch a vendor skill's new version, reapply its patch, diff and audit it, and run its
+    tests.yaml against the new version in the real agents. Writes nothing in the repo."""
+    from nak.core import vendor
+    c = vendor.prepare_update(load(), name, ref)
+    if run_tests and c.note != "up to date" and not c.blocked:
+        if (c.folder / "tests.yaml").is_file():
+            c.tests = test_skill(name, folder=c.folder)
+        else:
+            c.tests = {"passed": None, "ran": 0, "failed": 0, "cases": [], "agents": {},
+                       "note": "the new version has no tests.yaml"}
+    return c
+
+
+def vendor_take(c, force: bool = False) -> dict:
+    """Write a checked add / update into vendor/ and skills.lock and commit them (no push).
+    Refuses a blocked audit always, and failing tests unless force."""
+    from nak.core import vendor
+    if c.tests and c.tests.get("passed") is False and not force:
+        raise CoreError("tests_failed", f"the new version of {c.name} failed nak test; nothing changed "
+                                        "(--force takes it anyway)")
+    return vendor.take(load(), c)
+
+
+def outdated() -> dict:
+    from nak.core import vendor
+    return {"skills": vendor.outdated(load())}
+
+
+# ---------------------------------------------------------------- deprecate / restore
+
+def deprecate(name: str, reason: str, replaced_by: str | None = None) -> dict:
+    from nak.core import retire
+    return retire.deprecate(load(), name, reason, replaced_by)
+
+
+def restore(name: str) -> dict:
+    from nak.core import retire
+    return retire.restore(load(), name)
+
+
+def deprecate_agent(agent: str, reason: str | None = None) -> dict:
+    from nak.core import retire
+    return retire.deprecate_agent(load(), agent, reason)
+
+
+def restore_agent(agent: str) -> dict:
+    from nak.core import retire
+    return retire.restore_agent(load(), agent)
+
+
+# ---------------------------------------------------------------- built-in skills
+
+def builtins() -> dict:
+    """builtins.toml per agent, each setting marked applied or pending (from the agent's
+    settings file as it is now)."""
+    import json as _json
+    import tomllib as _tomllib
+    from nak.core import wants
+    st = load()
+    problems = []
+    pol = wants.builtins_policy(st, problems)
+    rows = []
+    for agent, p in pol.items():
+        f = st.agents[agent].paths["settings"]
+        if p["how"] == "skill-overrides":
+            try:
+                cur = _json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else {}
+            except ValueError:
+                cur = {}
+            ov = cur.get("skillOverrides") or {}
+            for n, v in sorted((p.get("overrides") or {}).items()):
+                rows.append({"agent": agent, "skill": n, "setting": v, "status": "applied" if ov.get(n) == v else "pending"})
+            if p.get("disable_bundled"):
+                rows.append({"agent": agent, "skill": "(all bundled)", "setting": "off",
+                             "status": "applied" if cur.get("disableBundledSkills") is True else "pending"})
+        else:
+            try:
+                cur = _tomllib.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+            except _tomllib.TOMLDecodeError:
+                cur = {}
+            sk = cur.get("skills") or {}
+            off = {c.get("name") for c in (sk.get("config") or []) if c.get("enabled") is False}
+            for n in p.get("disable") or []:
+                rows.append({"agent": agent, "skill": n, "setting": "off", "status": "applied" if n in off else "pending"})
+            if p.get("bundled") is False:
+                rows.append({"agent": agent, "skill": "(all bundled)", "setting": "off",
+                             "status": "applied" if (sk.get("bundled") or {}).get("enabled") is False else "pending"})
+    unsupported = sorted(a for a, ag in st.agents.items() if not ag.config.get("builtins"))
+    return {"builtins": rows, "unsupported": unsupported,
+            "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
 
 
 # ---------------------------------------------------------------- run

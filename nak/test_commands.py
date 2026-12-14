@@ -65,9 +65,6 @@ def test_list_filters(nak, fake_repo, fake_home):
     assert out.strip() == "lib-skill: A library skill."           # what the help skill reads
 
 
-def test_list_builtin_is_not_built(nak, fake_repo):
-    code, _, err = nak("list", "--builtin")
-    assert code == 3 and "builtins.toml" in err
 
 
 def test_list_shows_problems_on_stderr(nak, fake_repo):

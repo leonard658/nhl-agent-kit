@@ -37,7 +37,7 @@ def test_json_before_the_command_is_kept(nak, fake_repo):
 
 
 def test_unbuilt_command_exit_code_and_message(nak):
-    code, out, err = nak("outdated")
+    code, out, err = nak("doctor")
     assert code == EXIT_NOT_BUILT == 3          # literal 3: the documented contract, not just the constant
     assert out == ""
     assert "not built yet" in err
