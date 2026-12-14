@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phases 1 (core + CLI, 2026-12-13) and 2 (context control, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, and Claude Code, Codex and Antigravity each find and follow a library skill through `help`. The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
+> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control, 2026-12-14) and 3 (TUI, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, Claude Code, Codex and Antigravity each find and follow a library skill through `help`, and bare `nak` opens a first, plain TUI (Agents, Skills, Profiles, History, Launch). The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
 
 ---
 
@@ -60,10 +60,10 @@ Set up nhl-agent-kit on this machine. Work step by step and show me each command
 2. Clone https://github.com/leonard658/nhl-agent-kit into ~/nhl-agent-kit (on Windows,
    %USERPROFILE%\nhl-agent-kit). If it's already there, run `git pull` in it instead.
 3. Install the nak CLI from that folder:
-   - If pipx is available: `pipx install -e ~/nhl-agent-kit` (adds `nak` and
-     `nak-check-real-home` to PATH).
+   - If pipx is available: `pipx install -e '~/nhl-agent-kit[tui]'` (adds `nak` and
+     `nak-check-real-home` to PATH; `[tui]` adds Textual for the TUI, leave it out for the CLI only).
    - Otherwise make a venv in the repo: `python -m venv .venv`, then
-     `.venv/Scripts/python -m pip install -e .` (`.venv/bin/python` on macOS/Linux),
+     `.venv/Scripts/python -m pip install -e '.[tui]'` (`.venv/bin/python` on macOS/Linux),
      and use `.venv/Scripts/nak` / `.venv/bin/nak` for every nak command below.
      The help skill runs `nak` from inside each agent, so it must be on PATH: ask me
      before adding the venv's Scripts (bin) folder to my user PATH.
@@ -571,7 +571,19 @@ Rules: each capability comes from one place (`nak doctor` flags clashes between 
 
 ## Interface
 
-The main interface is a terminal UI built with Textual. It runs the same on a laptop, a server over SSH and inside tmux.
+The main interface is a terminal UI built with Textual (the optional `nak[tui]` extra, pinned to the tested version; the CLI needs only the standard library). It runs the same on a laptop, a server over SSH and inside tmux.
+
+**Built so far (phase 3, a deliberately plain first iteration):** five tabs, all on `core.ops`. Each tab focuses its table when it opens.
+
+| Tab | Keys |
+| --- | --- |
+| Agents | installed / signed in (checked in the background), skills linked out of active |
+| Skills | skills × agents grid; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches. Changed cells show `*` |
+| Profiles | `enter` switches this machine's profile, `s` saves the current set as a new profile |
+| History | the change journal; `u` undoes the newest apply |
+| Launch | pick an agent and a profile, tick or untick skills for a one-off set, then Start. What the agent can't do for one session greys Start out with the reason; Start hands the terminal to the agent and the TUI comes back when it exits |
+
+The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch); `esc` discards pending toggles; `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges and the other tabs below (they arrive with their phases).
 
 **Structure.** The CLI and the TUI are two front-ends on one Python core. Only the core touches disk or calls agents' own CLIs, so the two can't behave differently.
 
@@ -631,7 +643,7 @@ nak/
 
 | Command | What it does |
 | --- | --- |
-| `nak` | Open the TUI |
+| `nak` | Open the TUI (needs a terminal and the `nak[tui]` extra) |
 | `nak sync [--prune] [--yes]` | `git pull --ff-only` (if the branch has an upstream), plan, apply; `--prune` removes links for dropped agents |
 | `nak plan` / `nak apply [--yes]` | Show / apply pending changes. `apply` shows the plan and asks first; `--yes` skips the question (required when not interactive). `--mode symlink\|junction\|copy` overrides the link mode |
 | `nak undo` | Revert the last apply |
