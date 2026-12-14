@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control, 2026-12-14) and 3 (TUI, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, Claude Code, Codex and Antigravity each find and follow a library skill through `help`, and bare `nak` opens a first, plain TUI (Agents, Skills, Profiles, History, Launch). The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
+> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control, 2026-12-14) and 3 (TUI, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, Claude Code, Codex and Antigravity each find and follow a library skill through `help`, and bare `nak` opens a first, plain TUI (Agents, Skills, Profiles, History, Launch); a skill ticked in it reaches all three agents. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
 
 ---
 
