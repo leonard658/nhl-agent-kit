@@ -15,7 +15,7 @@ from pathlib import Path
 from nak import __version__
 from nak.core.errors import CoreError
 
-EXIT_OK, EXIT_ERROR, EXIT_NOT_BUILT = 0, 1, 3
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_NOT_BUILT = 0, 1, 2, 3
 
 
 class NakError(Exception):
@@ -277,7 +277,24 @@ def cmd_disable(args):
     return _toggle(args, False)
 
 
-BUILT = {"agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
+TUI_VERSION = "8.2.8"            # the Textual version the TUI is tested with (pyproject's nak[tui])
+
+
+def cmd_tui(args):
+    if args.json:
+        raise NakError("tui_json", "the TUI has no --json output; use the other commands", EXIT_USAGE)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise NakError("no_terminal", "the TUI needs a terminal; use the other commands in scripts", EXIT_ERROR)
+    try:
+        from nak.tui.app import main as tui_main
+    except ImportError:
+        raise NakError("tui_missing", "the TUI needs Textual: pip install -e '.[tui]' in the nak repo "
+                                      f"(textual=={TUI_VERSION})", EXIT_ERROR) from None
+    tui_main()
+    return None
+
+
+BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run}
 
@@ -372,7 +389,7 @@ def emit(args, ok: bool, data=None, error: NakError | None = None) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command is None:          # bare `nak` opens the TUI
-        args.command, args.func = "tui", not_built
+        args.command, args.func = "tui", cmd_tui
     if args.home:
         os.environ["NAK_HOME"] = os.path.abspath(args.home)
     if args.repo:
