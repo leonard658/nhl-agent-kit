@@ -331,3 +331,118 @@ def test_sync_prune_removes_links_of_a_dropped_agent(nak, fake_repo, fake_home):
     code, out, _ = nak("sync", "--yes", "--prune", "--mode", "copy")
     assert code == 0 and "[dropped agent]" in out
     assert linked(fake_home) == [True, True, False]
+
+
+# ---------------------------------------------------------------- profile
+
+def profile_file(home):
+    return home / ".config" / "nak" / "profile"
+
+
+def add_profile(repo, name, *skills):
+    (repo / "profiles" / f"{name}.txt").write_text("".join(s + "\n" for s in skills))
+
+
+def test_profile_lists_and_marks_current(nak, fake_repo, fake_home):
+    add_skill(fake_repo, "core/lib-skill")
+    add_profile(fake_repo, "web", "lib-skill", "# a comment")
+    (fake_repo / "profiles" / "README.md").write_text("# not a profile\n")
+    (fake_repo / "profiles" / "notes.txt.bak").write_text("kit-canary\n")
+    code, out, _ = nak("profile")
+    assert code == 0
+    assert out.splitlines() == ["* default          kit-canary",
+                                "  web              lib-skill",
+                                "* = this machine's profile. nak profile <name> switches."]
+    code, d = j(nak, "profile")
+    assert d["data"]["current"] == "default"
+    assert d["data"]["profiles"] == [{"name": "default", "current": True, "skills": ["kit-canary"]},
+                                     {"name": "web", "current": False, "skills": ["lib-skill"]}]
+    nak("profile", "web")
+    code, out, _ = nak("profile")
+    assert out.splitlines()[:2] == ["  default          kit-canary", "* web              lib-skill"]
+    assert [r["current"] for r in j(nak, "profile")[1]["data"]["profiles"]] == [False, True]
+
+
+def test_profile_switch_writes_choice_and_shows_plan(nak, fake_repo, fake_home):
+    add_skill(fake_repo, "core/lib-skill")
+    add_profile(fake_repo, "web", "lib-skill")
+    assert nak("apply", "--yes")[0] == 0
+    code, out, _ = nak("profile", "web")
+    assert code == 0
+    assert profile_file(fake_home).read_text() == "web\n"
+    assert out.splitlines()[0] == "Profile is now web (was default)."
+    assert "+ create   lib-skill" in out and "- remove   kit-canary" in out
+    assert "nak profile default switches back" in out
+    assert linked(fake_home) == [True, True, True]        # profile alone doesn't touch agent folders
+    assert j(nak, "list")[1]["data"]["profile"] == "web"
+
+    assert nak("apply", "--yes")[0] == 0
+    assert linked(fake_home) == [False] * 3 and linked(fake_home, "lib-skill") == [True] * 3
+    assert nak("undo")[0] == 0                            # undo reverts links, not the choice
+    assert linked(fake_home) == [True] * 3 and linked(fake_home, "lib-skill") == [False] * 3
+    assert profile_file(fake_home).read_text() == "web\n"
+
+
+def test_profile_switch_json(nak, fake_repo, fake_home):
+    add_profile(fake_repo, "empty")
+    code, d = j(nak, "profile", "empty")
+    assert code == 0
+    data = d["data"]
+    assert (data["profile"], data["previous"], data["changed"]) == ("empty", "default", True)
+    assert data["file"] == str(profile_file(fake_home))
+    assert data["plan"]["changes"] == []                  # nothing was linked yet
+
+
+def test_profile_same_again_is_a_no_op(nak, fake_repo, fake_home):
+    code, d = j(nak, "profile", "default")
+    assert d["data"]["changed"] is False
+    code, out, _ = nak("profile", "default")
+    assert out.startswith("Profile is already default; nothing to change.")
+    assert "switches back" not in out
+
+
+@pytest.mark.parametrize("name,err", [("nope", "unknown_profile"), ("../default", "bad_profile_name"),
+                                      ("a/b", "bad_profile_name"), ("a\b", "bad_profile_name"),
+                                      ("default.txt", "bad_profile_name"), ("-x", None), (".hidden", "bad_profile_name")])
+def test_profile_bad_names_change_nothing(nak, fake_repo, fake_home, name, err):
+    if name == "-x":                                      # looks like an option: argparse rejects it
+        with pytest.raises(SystemExit):
+            nak("profile", name)
+    else:
+        code, d = j(nak, "profile", name)
+        assert code == 1 and d["error"]["code"] == err
+    assert not profile_file(fake_home).exists()
+
+
+def test_profile_with_unknown_skill_is_refused(nak, fake_repo, fake_home):
+    add_profile(fake_repo, "broken", "kit-canary", "no-such-skill")
+    nak("profile", "default")
+    code, d = j(nak, "profile", "broken")
+    assert code == 1 and d["error"]["code"] == "profile_errors"
+    assert "no-such-skill" in d["error"]["message"]
+    assert profile_file(fake_home).read_text() == "default\n"
+
+
+def test_profile_with_deprecated_skill_is_allowed_with_warning(nak, fake_repo, fake_home):
+    add_skill(fake_repo, "deprecated/core/old-skill")
+    add_profile(fake_repo, "legacy", "kit-canary", "old-skill")
+    code, out, err = nak("profile", "legacy")
+    assert code == 0 and profile_file(fake_home).read_text() == "legacy\n"
+
+
+def test_previewing_a_profile_does_not_select_it(fake_repo, fake_home):
+    from nak.core import state
+    add_skill(fake_repo, "core/lib-skill")
+    add_profile(fake_repo, "web", "lib-skill")
+    st = state.load(profile="web")
+    assert st.profile == "web" and [s.name for s in st.active["claude"]] == ["lib-skill"]
+    assert state.load().profile == "default" and not profile_file(fake_home).exists()
+
+
+def test_selected_profile_that_was_deleted_is_an_error(nak, fake_repo, fake_home):
+    add_profile(fake_repo, "web", "kit-canary")
+    nak("profile", "web")
+    (fake_repo / "profiles" / "web.txt").unlink()
+    code, out, err = nak("plan")
+    assert code == 1 and "profile 'web' not found" in err
+    assert nak("profile", "default")[0] == 0              # and switching away still works

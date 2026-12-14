@@ -208,6 +208,30 @@ def _toggle(args, on: bool):
     return Result(d, text)
 
 
+def cmd_profile(args):
+    from nak.core import ops
+    if args.name is None:
+        d = ops.profiles()
+        if not args.json:
+            _problems_text(d["problems"])
+        lines = [f"{'*' if r['current'] else ' '} {r['name']:<16} {', '.join(r['skills']) or '(empty)'}"
+                 for r in d["profiles"]] or ["(no profiles in profiles/)"]
+        return Result(d, "\n".join(lines + ["* = this machine's profile. nak profile <name> switches."]))
+    d = ops.set_profile(args.name)
+    st, p = ops.make_plan()
+    d["plan"] = p.to_dict()
+    if not d["changed"]:
+        head = f"Profile is already {args.name}; nothing to change."
+    else:
+        head = f"Profile is now {args.name} (was {d['previous']})."
+    tail = ""
+    if p.changes:
+        tail = "Run nak apply to apply it."
+        if d["changed"]:
+            tail += (f" nak undo reverts links, not this choice; nak profile {d['previous']} switches back.")
+    return Result(d, "\n".join(x for x in (head, _plan_text(p, st.repo), tail) if x))
+
+
 def cmd_enable(args):
     return _toggle(args, True)
 
@@ -217,7 +241,7 @@ def cmd_disable(args):
 
 
 BUILT = {"agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
-         "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable}
+         "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile}
 
 
 # ---------------------------------------------------------------- parser
@@ -248,7 +272,7 @@ COMMANDS = {
     "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
     "enable":    ("Add a skill to the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "disable":   ("Remove a skill from the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
-    "profile":   ("Switch the active set", lambda p: p.add_argument("name")),
+    "profile":   ("Show profiles, or switch this machine's active set", lambda p: p.add_argument("name", nargs="?")),
     "run":       ("Launch an agent with a profile for one session", lambda p: (p.add_argument("agent"), p.add_argument("--profile"))),
     "add":       ("Vendor a downloaded skill", lambda p: (p.add_argument("repo"), p.add_argument("--skill", required=True))),
     "outdated":  ("Vendor skills with upstream changes", lambda p: None),

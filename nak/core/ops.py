@@ -1,11 +1,13 @@
 """What the commands do. The CLI and TUI call only this module (and format its results).
 
 Each function returns plain data (dicts, lists, Plan) and raises CoreError on failure.
-Agent folders are written only through plan.apply / plan.undo. The only other file
-written here is nak's own per-machine choice list, ~/.config/nak/enabled.
+Agent folders are written only through plan.apply / plan.undo. The only other files
+written here are nak's own per-machine choices, ~/.config/nak/enabled and
+~/.config/nak/profile.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,8 +18,8 @@ from nak.core.plan import Plan
 from nak.core.state import State
 
 
-def load() -> State:
-    return statemod.load()
+def load(profile: str | None = None) -> State:
+    return statemod.load(profile=profile)
 
 
 def _problems(st: State) -> list[dict]:
@@ -155,6 +157,51 @@ def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
     after = {a: name in [x.name for x in load().active[a]] for a in targets}
     return {"skill": name, "on": on, "agent": agent, "changed": before != after,
             "active": after, "line_added": added, "lines_removed": removed, "file": str(f)}
+
+
+# ---------------------------------------------------------------- profiles
+
+PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _profile_file() -> Path:
+    return statemod.config_dir() / "profile"
+
+
+def _check_profile(st: State, name: str):
+    if not PROFILE_NAME.match(name) or name.endswith(".txt"):
+        raise CoreError("bad_profile_name", f"'{name}' isn't a profile name (letters, digits, - _ .)")
+    if name not in statemod.profile_names(st.repo):
+        have = ", ".join(statemod.profile_names(st.repo)) or "none"
+        raise CoreError("unknown_profile", f"no profile '{name}' (profiles/{name}.txt); have: {have}")
+
+
+def profiles() -> dict:
+    """Every profile in profiles/, its skills and which one this machine uses."""
+    st = load()
+    rows = []
+    for name in statemod.profile_names(st.repo):
+        lines = statemod._read_list(st.repo / "profiles" / f"{name}.txt")
+        rows.append({"name": name, "current": name == st.profile, "skills": [l for _, l in lines]})
+    return {"current": st.profile, "profiles": rows, "problems": _problems(st)}
+
+
+def set_profile(name: str) -> dict:
+    """Choose this machine's profile. Refuses one that doesn't exist or whose active set
+    has errors (an unknown skill), so a bad choice never stops nak plan. Doesn't touch
+    agent folders; run plan / apply afterwards."""
+    st = load()
+    _check_profile(st, name)
+    preview = load(profile=name)
+    if preview.errors:
+        raise CoreError("profile_errors", f"profile '{name}' has errors: "
+                                          + "; ".join(e.message for e in preview.errors))
+    previous = st.profile
+    f = _profile_file()
+    if previous != name or not f.is_file():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(name + "\n", encoding="utf-8")
+    return {"profile": name, "previous": previous, "changed": previous != name, "file": str(f)}
 
 
 # ---------------------------------------------------------------- sync

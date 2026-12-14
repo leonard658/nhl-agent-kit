@@ -345,11 +345,18 @@ def active_sets(repo, agents, skills, deprecated, profile, problems) -> dict[str
 
 # ---------------------------------------------------------------- entry point
 
-def load(repo: Path | None = None) -> State:
+def profile_names(repo: Path) -> list[str]:
+    d = repo / "profiles"
+    return sorted(f.stem for f in d.glob("*.txt") if f.is_file()) if d.is_dir() else []
+
+
+def load(repo: Path | None = None, profile: str | None = None) -> State:
+    """profile: work out the active set for this profile instead of the selected one
+    (used to preview `nak profile <name>` and for `nak run --profile`)."""
     repo = (repo or paths.repo_root()).resolve()
     agents = load_agents(repo)
     problems: list[Problem] = []
     skills, deprecated = find_skills(repo, set(agents), problems)
-    profile = selected_profile()
+    profile = profile or selected_profile()
     active = active_sets(repo, agents, skills, deprecated, profile, problems)
     return State(repo, paths.home(), agents, skills, deprecated, profile, active, problems)
