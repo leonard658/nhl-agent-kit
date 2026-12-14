@@ -1,6 +1,6 @@
 ---
 name: help
-description: Finds and loads a skill from the nhl-agent-kit library, which holds the skills not loaded in this session. Use when the task needs know-how none of your loaded skills cover, or the user names a skill, check or procedure you don't have. Lists the library with `nak list --library`, then prints one skill with `nak show <name>`.
+description: Finds and loads a skill from the nhl-agent-kit library, which holds the skills not loaded in this session. Use when the task needs know-how none of your loaded skills cover, or the user names a skill, check or procedure you don't have. Load this skill first; it says how to search the library.
 ---
 
 # help: the skill library
