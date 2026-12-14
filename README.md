@@ -34,6 +34,7 @@ A small Python tool, `nak`, connects the repo to each agent. It links skills int
 - [Gotchas](#gotchas)
 - [Roadmap](#roadmap)
 - [Prior art](#prior-art)
+- [Not proven yet](#not-proven-yet)
 
 ---
 
@@ -758,3 +759,31 @@ Built from scratch, borrowing from:
 | chezmoi dotfiles setups | One MCP definition rendered per tool; only remove what the tool added |
 | [Plexus](https://minilv.github.io/Plexus/how-to-sync-claude-code-and-codex-skills-mcp.html) | Backups before every write to an agent's files; preview before apply |
 | [pstack / poteto.fyi](https://poteto.fyi/en) | Inverse Pyramid of Trust, verification-first, encode lessons in structure |
+
+---
+
+## Not proven yet
+
+What's built but not yet shown to work end to end, as of 2026-12-14. Each item says what's missing and how to close it. `BUILD-ORDER.md` tracks them too.
+
+**Phase 3 (TUI)**
+
+- **The TUI over SSH, and an agent on Linux.** The TUI was driven by keystrokes in tmux on Ubuntu (WSL) and its links landed, but not over an SSH connection, and no agent there used the skill. WSL has no SSH server and no signed-in agent; both need my sudo password and a sign-in. To close it:
+
+  ```
+  wsl -d Ubuntu-22.04
+  sudo apt install -y openssh-server && sudo systemctl start ssh
+  npm install -g @anthropic-ai/claude-code --prefix ~/.npm-global && ~/.npm-global/bin/claude   # sign in once
+  ssh localhost    # then: tmux, nak, tick a skill, a, and ask the agent for it
+  ```
+- **Keys inside the tmux popup.** The popup binding opened the TUI (its process and screen were captured), but no keys were sent into it; tmux can't send keys to a popup from a script. Needs a manual check.
+- **A real agent started from the Launch tab.** Launch was tested with a fake agent program that records its arguments; phase 2 proved those flags with the real agents. No real interactive session has been started from the TUI.
+- **Two flaky live checks (phase 2's tests).** In `nak/test_live_help.py`, Codex's control (help off) sometimes lists its workspace, finds the `nak` shim the test puts there, and reaches the library without help. Antigravity's headless permission check sometimes refuses `nak list --library` ("user denied"). Each failed once in three attempts and passed on retry. A sturdier Codex control would keep the shim out of the workspace listing.
+
+**Earlier phases, still open**
+
+- **A second machine.** Phase 1's done-when (a skill in all three agents on two machines after clone + `nak sync`) has been shown on one Windows PC only.
+- **`help` in real sessions.** `nak` isn't on PATH on this machine yet (venv install), so `help` works only in the tests, which provide a shim.
+- **Codex's per-session hiding and my own config.** Not checked whether `nak run`'s `-c skills.config=[...]` replaces or adds to `[[skills.config]]` entries in `~/.codex/config.toml`. If it replaces them, a `nak run` Codex session drops my own disables.
+- **Interactive `nak run`.** Proven in print mode only (`claude -p`, `codex debug prompt-input`).
+- **Codex hooks.** Parsed but none fired in a test; to settle in phase 6.
