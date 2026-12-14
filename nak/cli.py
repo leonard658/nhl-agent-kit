@@ -101,7 +101,11 @@ def cmd_list(args):
     if not args.json:
         _problems_text(d["problems"])
     if which == "library":
-        text = "\n".join(f"{r['name']}: {r['description']}" for r in d["skills"]) or "(no library skills)"
+        # what the help skill reads: one line per skill; agent-only skills say which agent
+        def line(r):
+            only = f" ({r['agent']} only)" if r["agent"] else ""
+            return f"{r['name']}{only}: {r['description']}"
+        text = "\n".join(line(r) for r in d["skills"]) or "(no library skills)"
     else:
         rows = [(r["name"], r["status"],
                  ",".join(r["active_for"]) if r["active_for"] else (f"{r['agent']} only" if r["agent"] else "-"),

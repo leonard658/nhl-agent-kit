@@ -56,6 +56,7 @@ def show(name: str) -> dict:
     if s is None:
         raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
     return {"name": s.name, "deprecated": s.deprecated, "path": s.path.relative_to(st.repo).as_posix(),
+            "dir": str(s.path),                 # where the skill's scripts/ and references/ are
             "text": (s.path / "SKILL.md").read_text(encoding="utf-8")}
 
 

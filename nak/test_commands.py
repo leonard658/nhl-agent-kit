@@ -83,6 +83,36 @@ def test_show(nak, fake_repo):
     assert out == (fake_repo / "core" / "kit-canary" / "SKILL.md").read_text().rstrip("\n") + "\n"
 
 
+def test_show_json_gives_the_skill_folder(nak, fake_repo):
+    add_skill(fake_repo, "core/lib-skill")
+    code, d = j(nak, "show", "lib-skill")
+    assert code == 0
+    assert d["data"]["dir"] == str(fake_repo.resolve() / "core" / "lib-skill")
+    assert d["data"]["path"] == "core/lib-skill"
+    assert "Body of lib-skill." in d["data"]["text"]
+
+
+def test_library_lines_tag_agent_only_skills(nak, fake_repo):
+    add_skill(fake_repo, "core/lib-skill", "A library skill.")
+    add_skill(fake_repo, "agents/claude/cc-thing", "A Claude-only skill.")
+    code, out, _ = nak("list", "--library")
+    assert out.splitlines() == ["cc-thing (claude only): A Claude-only skill.",
+                                "lib-skill: A library skill."]
+
+
+def test_help_commands_write_nothing(nak, fake_repo, fake_home, tmp_path):
+    """help runs these inside agents, some in a read-only sandbox (Codex): no files may appear."""
+    add_skill(fake_repo, "core/lib-skill")
+    def snapshot():
+        return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")
+                      if "__pycache__" not in p.parts)
+    before = snapshot()
+    for argv in (("list", "--library"), ("show", "lib-skill"), ("list", "--library", "--json"),
+                 ("show", "lib-skill", "--json"), ("profile",)):
+        assert nak(*argv)[0] == 0
+    assert snapshot() == before
+
+
 def test_show_unknown(nak, fake_repo):
     code, d = j(nak, "show", "nope")
     assert code == 1 and d["error"]["code"] == "unknown_skill"
