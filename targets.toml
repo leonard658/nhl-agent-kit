@@ -29,6 +29,8 @@
 #   tool_limits    how a role's `tools:` is enforced: "allowlist" or "none"
 #   models         neutral model name -> value for the role's model field.
 #                  An empty table means roles always run on the session's model.
+#   project_skills where the agent reads project-scope skills, relative to a project folder
+#                  (`nak test` puts the skill there in a scratch project). Missing = nak test skips it
 #   session_add    how `nak run --profile` adds a skill for one session (nak/core/session.py):
 #                    "add-dir" = link it into <dir>/.claude/skills, pass --add-dir <dir>
 #                  missing = can't; nak run refuses a profile that would add one
@@ -72,6 +74,7 @@ import       = "@{path}"
 tool_limits  = "allowlist"
 tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = "Bash", web = ["WebFetch", "WebSearch"] }
 models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
+project_skills = ".claude/skills"
 session_add    = "add-dir"                    # checked live 2026-12-14 (Claude Code 2.1.316)
 session_remove = "skill-overrides"
 
@@ -90,6 +93,7 @@ import       = "copy"                         # Codex AGENTS.md has no import sy
 tool_limits  = "none"                         # a role can set model and instructions only; the sandbox is inherited from the parent session
 tools        = {}
 models       = { fast = "gpt-5.6-luna", strong = "gpt-6-astra", inherit = "" }   # "" = omit the model key
+project_skills = ".agents/skills"
 session_remove = "skills-config"              # checked live 2026-12-14; adding would need a second CODEX_HOME
 
 [antigravity]
@@ -108,4 +112,5 @@ import       = "@[global]({path})"            # rule files expand @[label](path)
 tool_limits  = "allowlist"                    # omitting `tools` gives only a small read-only default set
 tools        = { read = "read_file", grep = "read_file", glob = "read_file", edit = "edit_file", write = "write_file", shell = ["run_command", "manage_task"], web = "search_web" }
 models       = {}                             # agent frontmatter has no model field
+project_skills = ".agents/skills"             # project scope reads .agents/skills (needs a copy, not a junction)
 # no session_add / session_remove: no documented setting for skills (1.5.30), so nak run refuses
