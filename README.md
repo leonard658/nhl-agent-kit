@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phase 1 (core + CLI) is built and passed its check on one machine (2026-12-13): `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable` and `disable` work; the other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
+> **Status:** phases 1 (core + CLI, 2026-12-13) and 2 (context control, 2026-12-14) are built and proven live on one machine: `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile` and `run` work, and Claude Code, Codex and Antigravity each find and follow a library skill through `help`. The other commands exit 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
 
 ---
 
@@ -65,11 +65,13 @@ Set up nhl-agent-kit on this machine. Work step by step and show me each command
    - Otherwise make a venv in the repo: `python -m venv .venv`, then
      `.venv/Scripts/python -m pip install -e .` (`.venv/bin/python` on macOS/Linux),
      and use `.venv/Scripts/nak` / `.venv/bin/nak` for every nak command below.
+     The help skill runs `nak` from inside each agent, so it must be on PATH: ask me
+     before adding the venv's Scripts (bin) folder to my user PATH.
    Confirm with `nak --version`, then run `nak agents` and show me which agents are
    installed and signed in. Signing in is optional; ask me whether I want to sign in to
    any that aren't (`claude auth login`, `codex login`, `agy login`) before going on.
 4. Run the phase 1 check: `nak-check-real-home`. It pulls, shows a plan that only adds
-   the kit-canary test skill, asks before applying, proves each agent loads it from its
+   new links (the kit-canary test skill and help), asks before applying, proves each agent loads kit-canary from its
    own skills folder, then undoes everything and confirms the folders are unchanged.
    Answer its question only after showing me the plan. Report every FAIL line. Agents
    that aren't installed or signed in are skipped (NOTE lines), not failed.
@@ -239,9 +241,27 @@ Every linked skill costs context: agents load each one's name and description at
 
 Library skills never fire on their own. That's the trade-off: the agent picks mid-task, when it knows what it needs.
 
+Lessons from the live proof (`nak/test_live_help.py`, all three agents):
+
+- `nak` must be on PATH in the agent's shell. If it isn't, `help` tells the user instead of searching the disk.
+- help's description doesn't name the `nak` commands. When it did, Claude Code ran them straight from the description and never loaded the skill, skipping its rules.
+- A linked skill whose description is close to the request wins over `help`. Asked for the "kit library canary check", Claude Code used the linked `kit-canary`. Library skills need descriptions that don't overlap the always-on ones.
+- `nak list --library` and `nak show` write nothing, so they work in Codex's read-only sandbox.
+
 ### Profiles
 
-A profile is a named active set for the **main** session (`profiles/web.txt`, `profiles/data.txt`). `nak profile web` switches to it. Where an agent supports per-session config (Codex's `--profile`), `nak run codex --profile web` applies it to that session only. Otherwise it switches the global set. Profiles are optional; `help` plus roles cover most needs.
+A profile is a named active set for the **main** session (`profiles/web.txt`, `profiles/data.txt`). Profiles are optional; `help` plus roles cover most needs.
+
+- `nak profile` lists the profiles and marks this machine's. `nak profile web` checks the profile loads without errors, saves the choice in `~/.config/nak/profile` and prints the plan; `nak apply` applies it. `nak undo` reverts the links, not the choice.
+- `nak run <agent> --profile web [-- agent args]` starts one session with the profile's skills, without touching the agent's skills folder. It compares the profile with what nak has linked now, and adds or hides the difference for that session only. It never falls back to switching the global set; an agent that can't do what the profile needs refuses.
+
+| Agent | Add a skill for one session | Hide a linked skill for one session |
+| --- | --- | --- |
+| Claude Code | links it into `~/.local/state/nak/run/<agent>/<profile>/.claude/skills`, passes `--add-dir` | `--settings <file>` with `skillOverrides: {name: "off"}` |
+| Codex | can't (it would need a second `CODEX_HOME`, i.e. a copy of the sign-in) | `-c 'skills.config=[{name="<name>",enabled=false}]'` |
+| Antigravity | can't (no documented setting) | can't |
+
+Checked live 2026-12-14; `targets.toml` records each agent's mechanism (`session_add`, `session_remove`). Codex's own `--profile` layers config, not skills, so it doesn't help here.
 
 ---
 
@@ -607,8 +627,8 @@ nak/
 | `nak show <skill>` | Print a skill's `SKILL.md` |
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
 | `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
-| `nak profile <name>` | Switch the active set |
-| `nak run <agent> --profile <name>` | Launch an agent with a profile for that session |
+| `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
+| `nak run <agent> [--profile <name>] [--dry-run] [-- <agent args>]` | Launch an agent with a profile for that session only; returns the agent's exit code. `--dry-run` prints the command |
 | `nak add <repo> --skill <path>` | Vendor a downloaded skill with a lock entry |
 | `nak outdated` | Vendor skills with upstream changes |
 | `nak update <skill>` | Diff + audit + test, then apply |
@@ -645,6 +665,10 @@ should_not_trigger:
 
 No tool call may name the repo, and the agent's environment must not contain the repo's path (Codex found it through `PWD` and other variables). `nak/test_live_canary.py` implements this; `nak test` will reuse it.
 
+A library skill is proven the same way, through `help` (`nak/test_live_help.py`): help loaded from the skill folder (a `Skill` call, or a read of the installed `help/SKILL.md`), then `nak list --library`, then `nak show <skill>`, in that order, with no tool call opening the library skill's file, and the marker in the reply. Claude Code gets only `Skill` and `Bash`, with Bash limited to `nak` and `--permission-mode dontAsk`. Nothing of nak's may lie in the agent's workspace except the skill links.
+
+The control has `help` disabled. Claude Code and Codex must then never reach the library skill. Antigravity can't be limited to certain tools: in control runs it explored the workspace, read the `.nak-copy` marker of its kit-canary copy, ran `Get-Command nak` and used it. `nak` is meant to be on PATH, so that's allowed. It's also why the rule requires help to be loaded *before* `nak list`; running nak alone proves nothing.
+
 ---
 
 ## Backups and undo
@@ -678,6 +702,9 @@ A GitHub Actions workflow runs on every push and weekly:
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals (checked live: a role set to read-only still wrote a file under a workspace-write parent).
 - Codex hooks: `~/.codex/hooks.json` is parsed (a malformed file is reported), but no hook fired in a test, even with `--dangerously-bypass-hook-trust`. Hook trust state or a schema difference is the likely cause; settle it in phase 6 before relying on Codex hooks.
 - Agents with a shell look for things on their own. In tests, Codex and Claude Code found this repo with no skill installed and read the skill file directly, so a reply is never proof that a skill loaded (see [Testing skills](#testing-skills)).
+- Claude Code auto-approves read-only shell commands (`ls`, `grep`) even when `--allowedTools` names only others; add `--permission-mode dontAsk` to deny everything not allowed.
+- Codex's Windows sandbox (`[windows] sandbox = "elevated"`) runs commands as another user that can read the workspace but not the rest of the temp folder. An installed `nak.exe` runs fine; a helper in `%TEMP%` outside the workspace isn't found.
+- npm installs Claude Code and Codex as `.cmd` shims on Windows, so their arguments pass through cmd.exe. `nak run` passes Claude's settings as a file, not inline JSON, for that reason.
 
 ---
 

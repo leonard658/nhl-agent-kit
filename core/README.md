@@ -16,8 +16,10 @@ core/<skill>/
 
 Two skills here are special and always on:
 
-- `help/`: the catalog skill. Tells the agent to run `nak list --library` and `nak show <skill>` to find and read library skills on demand.
+- `help/`: the catalog skill. Tells the agent to run `nak list --library` and `nak show <skill>` to find and read library skills on demand. Its description deliberately doesn't name those commands, so agents load the skill (and its rules) instead of acting on the description alone.
 - `kit/`: the `/kit` bridge. With no arguments it opens the `nak` TUI as a tmux popup; with arguments it runs the `nak` CLI.
+
+`kit-library-probe/` is a test fixture too: in no profile, so it lives in the library and can only be reached through `help`. Its trigger phrase ("kit library probe") doesn't overlap kit-canary's; with an overlapping one, agents used the linked kit-canary instead.
 
 `kit-canary/` is a test fixture, not a real skill. When asked for the "kit canary check" it replies `KIT-CANARY-OK kit-canary v1`, which proves a skill reached an agent and loaded. Use it to test `nak` (sync, profiles, `help`, `nak test`, deprecate) while it's being built. Its description is narrow so it never fires in real work.
 

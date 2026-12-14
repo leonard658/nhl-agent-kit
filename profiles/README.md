@@ -18,9 +18,10 @@ frontend-design
 
 ## How nak uses it
 
-- `nak profile <name>` switches the active set globally on this machine.
-- `nak run <agent> --profile <name>` applies it to one session only, where the agent supports per-session config (Codex's `--profile`); otherwise it falls back to switching globally.
-- The chosen profile is stored per machine in `~/.config/nak/profile` (one name; missing means `default`).
+- `nak profile` lists profiles; `nak profile <name>` switches the active set on this machine (then `nak apply`). A profile that names an unknown skill is refused.
+- `nak run <agent> --profile <name>` applies it to one session only, without touching the agent's folder: Claude Code can add and hide skills for a session, Codex can only hide them, Antigravity neither. When the agent can't, nak run refuses; it never switches globally instead. See the root README, "Profiles".
+- The chosen profile is stored per machine in `~/.config/nak/profile` (one name; missing means `default`). `nak undo` doesn't change it.
+- `default.txt` holds `help` (the library catalog) and the `kit-canary` fixture. `kit-narrow.txt` and `kit-swap.txt` are test fixtures for `nak run` (one only hides a skill, the other adds one too); remove them with the other fixtures once the framework is done.
 - Machine-specific changes live in `~/.config/nak/enabled`, not here. They're applied on top of the profile, in order, later lines winning:
 
   ```
