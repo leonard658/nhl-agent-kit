@@ -50,10 +50,24 @@ Working checklist for building the whole `nak` framework (README Roadmap phases 
 Each phase follows the same pattern as phase 1: fast tests in a fake home, mutation checks, and a live proof in the real agents where the feature reaches them. Fixtures only.
 
 **Phase 2: context control.** *Done when* an agent finds and follows a library skill through `help` without it being linked.
-- [ ] `nak profile <name>` (writes `~/.config/nak/profile`, shows the resulting plan) and `nak list` showing the current profile.
-- [ ] `nak run <agent> --profile <name>`: per-session where the agent supports it (Codex `--profile`), otherwise switch globally.
-- [ ] `core/help/SKILL.md`: the always-on catalog skill (framework machinery, not content): tells the agent to run `nak list --library` and `nak show <skill>`.
-- [ ] Fixture: `kit-library-canary`, a library-only skill; live proof that each agent finds it through `help` and follows it, with nothing linked.
+
+Already there from phase 1: `nak show`, `nak list --library`, `~/.config/nak/profile` read by `state.load`, `nak list` printing the profile.
+
+Spike (2026-12-14), checked live before building `nak run`:
+- Claude Code 2.1.316: `--add-dir <dir>` loads `<dir>/.claude/skills` under plain names; `--settings '{"skillOverrides":{"<name>":"off"}}'` hides a skill. Both for that session only. **Add and remove work.**
+- Codex 0.153.4: `-c 'skills.config=[{name="<name>",enabled=false}]'` drops a skill for that session (`codex debug prompt-input` confirmed). Adding needs another `CODEX_HOME` (a copy of the sign-in), so **remove only**. Codex's `-p` profile layers config, not skills.
+- Antigravity 1.5.30: no documented setting for skills. **Not supported**; `nak run` refuses instead of switching globally.
+
+Steps (one commit each, fast tests + planted-bug checks for every code step):
+1. [ ] `state.load(profile=...)`; `ops.profiles()` / `ops.set_profile()`; `nak profile [<name>]`: no name lists profiles and marks the current one; with a name it checks the profile loads without errors, writes `~/.config/nak/profile`, prints the plan and says to run `nak apply`. Notes that `nak undo` reverts links, not the choice.
+2. [ ] `nak list --library` tags agent-only skills (`(claude only)`); `nak show --json` adds `dir` (absolute skill folder, for its `scripts/` and `references/`).
+3. [ ] Fixtures: `core/kit-library-canary` (library-only, marker `KIT-LIBRARY-OK kit-library-canary v1`), `profiles/kit-narrow.txt` (help only: remove-only switch) and `profiles/kit-swap.txt` (kit-library-canary only: add + remove).
+4. [ ] `core/help/SKILL.md` + `tests.yaml` (framework machinery); added to `profiles/default.txt`.
+5. [ ] `nak/core/session.py` + `targets.toml` `session` key + `ops.run()` + `nak run <agent> [--profile X] [--dry-run] [-- agent args]`. Session set = profile's active set; compared with what nak has linked in the agent's folder now. Claude: extra skills linked into `~/.local/state/nak/run/<profile>/.claude/skills` + `--add-dir`, removals via `--settings`. Codex: removals via `-c`; adding refuses. Antigravity: refuses unless nothing differs.
+6. [ ] Live proof `nak/test_live_help.py`: per agent, `help` linked and `kit-library-canary` not; the event stream must show `help` loaded, `nak list --library`, then `nak show kit-library-canary`, then the marker, with no tool call naming the repo. Control: `help` disabled → no `nak show`, no marker. `nak` reached through a shim folder outside the repo.
+7. [ ] Live proof `nak/test_live_run.py`: Claude with `kit-swap` (library canary present and used, kit-canary and help gone); Codex with `kit-narrow` (kit-canary gone, help present) and `kit-swap` refused; Antigravity refused.
+8. [ ] Docs: root README (Profiles, CLI reference, `nak run`, setup: `nak` must be on PATH for `help`), `profiles/`, `core/`, `nak/` READMEs, `targets.toml` comments.
+9. [ ] Proof artifact: every test, planted bug and live run from this phase.
 
 **Phase 3: TUI.** *Done when* a skill toggled in the TUI (also over SSH) appears in that machine's agent.
 - [ ] Decide the dependency: Textual as an optional extra (`nak[tui]`) so the core CLI stays standard-library only.
