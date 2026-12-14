@@ -1,0 +1,3 @@
+# Test fixture profile (phase 2): only the library canary. Switching to it from
+# default adds one skill and removes two, which only Claude Code can do for one session.
+kit-library-canary

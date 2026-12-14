@@ -1,0 +1,6 @@
+# A library skill: "trigger" means found through help and followed (nak/test_live_help.py).
+should_trigger:
+  - "run the kit library canary check"
+should_not_trigger:
+  - "what is a software library?"
+  - "run the kit canary check"

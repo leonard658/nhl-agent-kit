@@ -1,7 +1,8 @@
 """The phase 1 check on a real machine: python -m nak.check_real_home
 
-  1. git pull, then plan. Refuses unless the plan only creates kit-canary (nothing else
-     changes, no conflicts), so it can't disturb anything already there.
+  1. git pull, then plan. Refuses unless the plan only creates new links, kit-canary
+     among them (no updates, removals or conflicts), so it can't disturb anything already
+     there. The default profile's other skills (help) come along and are undone too.
   2. Shows the plan and asks (or --yes), then applies it.
   3. Asks each installed agent for the kit canary check from an empty temp folder and
      proves from its event stream that the skill came from its user-scope folder
@@ -146,11 +147,15 @@ def main(argv=None) -> int:
     if not ready:
         check(False, "at least one agent is installed and signed in", {a: s.state for a, s in found.items()})
         return 1
-    only_canary = all(s.action == "create" and s.name == SKILL for s in p.steps)
-    if not check(not p.errors and p.steps and only_canary and not p.conflicts,
-                 f"plan only adds {SKILL}",
-                 [f"{s.action} {s.name} {s.path}" for s in p.steps if not (s.action == "create" and s.name == SKILL)]
-                 or [e.message for e in p.errors] or ("nothing to do; is it installed already?" if not p.steps else "")):
+    # Only new links (the default profile's framework skills, such as help, come along), and
+    # kit-canary among them, so nothing already there can be disturbed and undo removes it all.
+    only_creates = all(s.action == "create" for s in p.steps)
+    adds_canary = any(s.name == SKILL for s in p.steps)
+    if not check(not p.errors and only_creates and adds_canary,
+                 f"plan only adds new links, {SKILL} among them",
+                 [f"{s.action} {s.name} {s.path}" for s in p.steps if s.action != "create"]
+                 or [e.message for e in p.errors]
+                 or (f"{SKILL} isn't in the plan; is it installed already?" if not adds_canary else "")):
         print("Refusing to apply. Fix the above (or `nak undo` an earlier apply) and run again.")
         return 1
 

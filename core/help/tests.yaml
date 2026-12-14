@@ -1,0 +1,9 @@
+# help is framework machinery: it fires when the needed skill is in the library.
+# The live proof (nak/test_live_help.py) runs these with kit-library-canary in the
+# library and kit-canary linked.
+should_trigger:
+  - "run the kit library canary check"
+  - "I need the kit library canary check done. Find the skill for it and use it."
+should_not_trigger:
+  - "rename this variable to snake_case: userName = 1"
+  - "run the kit canary check"

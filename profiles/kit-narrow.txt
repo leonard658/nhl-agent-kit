@@ -1,0 +1,3 @@
+# Test fixture profile (phase 2): only help. Switching to it from default only
+# removes a skill, which every agent that supports nak run can do for one session.
+help

@@ -73,6 +73,44 @@ def test_no_agent_signed_in_refuses_before_applying(agents_world, fake_home, tmp
     assert not (fake_home / ".claude").exists()
 
 
+def _add_help(repo):
+    d = repo / "core" / "help"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: help\ndescription: Library catalog.\n---\nBody.\n")
+    (repo / "profiles" / "default.txt").write_text("help\nkit-canary\n")
+
+
+def test_other_new_links_in_the_default_profile_are_allowed_and_undone(agents_world, fake_repo, fake_home,
+                                                                       tmp_path, capsys):
+    _add_help(fake_repo)
+    assert run(tmp_path) == 0
+    assert "PASS plan only adds new links, kit-canary among them" in capsys.readouterr().out
+    assert not any(os.path.lexists(fake_home / f / "help")
+                   for f in (".claude/skills", ".agents/skills", ".gemini/config/skills"))
+
+
+def test_a_plan_that_changes_something_already_there_is_refused(agents_world, fake_repo, fake_home,
+                                                                tmp_path, capsys):
+    from nak.core import ops
+    _add_help(fake_repo)
+    (fake_repo / "profiles" / "default.txt").write_text("help\n")
+    ops.apply(ops.make_plan()[1])                                  # help linked ...
+    (fake_repo / "profiles" / "default.txt").write_text("kit-canary\n")
+    # ... so the plan adds kit-canary but also removes help
+    assert run(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "FAIL plan only adds new links, kit-canary among them" in out and "remove help" in out
+    assert os.path.lexists(fake_home / ".claude" / "skills" / "help")       # nothing applied
+    assert not os.path.lexists(fake_home / ".claude" / "skills" / "kit-canary")
+
+
+def test_canary_already_installed_is_refused(agents_world, fake_home, tmp_path, capsys):
+    from nak.core import ops
+    ops.apply(ops.make_plan()[1])
+    assert run(tmp_path) == 1
+    assert "kit-canary isn't in the plan; is it installed already?" in capsys.readouterr().out
+
+
 def test_an_agent_that_fails_to_load_fails_the_check_and_still_undoes(agents_world, fake_home, tmp_path,
                                                                       monkeypatch, capsys):
     monkeypatch.setattr(liveproof, "codex", lambda *a, **k: liveproof.Evidence(reply="nope"))
