@@ -101,28 +101,62 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - [ ] Needs Nicky: `sudo apt install openssh-server` and an agent signed in inside WSL, then the same drive over `ssh localhost` and the agent using the skill. Keys inside the popup weren't sent (tmux can't from a script).
 10. [x] Docs (root README Interface + CLI reference, `nak/README.md`) and the proof artifact, like phase 2. Proof page: phase3-proof (link in the final message).
 
+**Decisions for phases 4–8 (Nicky, 2026-12-14):**
+- All of 4–8, plugins included.
+- PyYAML becomes a runtime dependency.
+- Building and live proofs use scratch homes only (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, project scope). One real-home check (apply, prove, undo) at the end, run only after Nicky approves its plan.
+- An agent that can't do a feature after a live spike is marked unsupported: nak refuses with the reason, `targets.toml` and the README record it, and the phase counts as done for the other agents.
+- Hook scripts are `.py` or `.sh`; nak picks the runner. Fixtures and nak's own hooks are Python. `log-skill-use` and `session-check` are framework, built now.
+- Snapshots are local (`~/.local/state/nak/snapshot.json`). No `state/` in the repo, no Machines tab.
+- CI is GitHub Actions on Linux with no secrets (works in a fork as-is), run on pushes that touch framework paths, plus weekly.
+- Forkable later, option C: one repo now. Framework (`nak/`, `core/help`, `core/kit`, `kit-*` fixtures) stays separable from content, so a split into a nak package plus a content repo stays mechanical.
+- `nak update` commits and doesn't push.
+- Hidden Unicode and a lock-hash mismatch always block. Other audit findings need confirmation (`--yes`). A failing `nak test` blocks unless `--force`.
+- One proof page at the end. Live proofs for each new feature, plus one full live run at the end.
+- Two design changes: roles are generated per agent (neutral tool and model names must be mapped), not linked. Hooks run through `python -m nak hook <name> --agent <id>`, which runs the script and turns its exit code into that agent's block convention.
+
 **Phase 4: vendor pipeline + testing.** *Done when* `nak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
-- [ ] `skills.lock` format; `nak add <repo> --skill <path>`, `nak outdated`, `nak update <skill>` (diff, audit, test, then apply), `patches/` reapplied after update.
-- [ ] `nak audit <skill>`: hidden Unicode, scripts, shell commands, network calls, writes outside the folder, hooks; hash check of `vendor/` against the lock.
-- [ ] `nak test <skill> [--agent X]`: runs `tests.yaml` through `nak/liveproof.py`.
-- [ ] `nak deprecate` / `nak restore` (moves, `DEPRECATED.md`, profile swaps).
-- [ ] Fixtures: a local git repo as the "upstream"; a vendor fixture skill with a planted hidden character.
+1. [ ] PyYAML runtime dependency.
+2. [ ] `skills.lock` read/write. Content hash over a skill's files with line endings normalized, so Windows and Linux checkouts hash the same.
+3. [ ] `nak audit <skill>`: findings marked block / confirm / info.
+   - Block: hidden Unicode; hash mismatch with the lock.
+   - Confirm: scripts, shell commands in the instructions, network calls, pipe-to-shell, base64, eval, writes outside the folder, shipped hooks, keys that replace a system prompt.
+4. [ ] `nak add <repo> --skill <path> [--agents a,b] [--ref R]`: clone into `~/.cache/nak/repos/`, audit, copy into `vendor/<owner>/<skill>`, write the lock, commit.
+5. [ ] `nak outdated`: upstream moved past `ref`; repo or path gone.
+6. [ ] `nak update <skill>`: diff, audit, `nak test` on the new version in a scratch project; on confirm, copy, reapply `patches/<skill>.patch` (`git apply`; clean stop if it fails), update the lock, commit.
+7. [ ] `nak test <skill> [--agent X]`: `tests.yaml` through `nak/liveproof.py` with controls, in a scratch project.
+8. [ ] `nak deprecate <skill> --reason [--replaced-by]` (moves it, writes `DEPRECATED.md`, swaps profiles); `nak deprecate --agent <name>` (moves `agents/<name>/`, drops its `targets.toml` section as text); `nak restore`; `nak list --deprecated` with date, reason, replacement.
+9. [ ] Fixtures: a local git repo as upstream; a vendor skill with a planted U+200B. Live: `nak test kit-canary` in all three agents.
 
 **Phase 5: built-in policy.** *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
-- [ ] `builtins.toml` format; settings writers per agent that merge only nak's keys, with backups before every write and undo through the journal.
-- [ ] `nak list --builtin`; restart badges.
+1. [ ] Spike: Claude `skillOverrides`, Codex `[[skills.config]]` for system skills, any Antigravity control.
+2. [ ] File steps in the plan: a writer turns a file's current text into its new text; the plan shows them; apply backs up and journals; undo restores. Claude: JSON merge of nak's keys only. Codex: a block nak owns in `config.toml`, validated with `tomllib`. What nak owns is recorded so it removes only its own.
+3. [ ] `builtins.toml`, `nak list --builtin`, "restart \<agent\>" notes in the plan and the TUI.
+4. [ ] Live: a bundled skill set to `off` disappears; every other key byte-identical.
 
 **Phase 6: roles + hooks.** *Done when* a fixture role runs read-only in Claude Code and Antigravity, runs in Codex, and a fixture hook blocks a command in each agent.
-- [ ] `roles/` links (md) and generated Codex TOML; tool and model name mapping from `targets.toml`.
-- [ ] `hooks.yaml` writers per agent; settle why Codex hooks didn't fire in the phase 1 check.
-- [ ] `permissions/` merge.
+1. [ ] Profiles as `profiles/<name>.toml` (`skills`, `mcp`, `tools`); `.txt` still works.
+2. [ ] Roles generated per agent (md for Claude and Antigravity, toml for Codex) with a nak marker; fixture `kit-reader` (read, grep, glob). Live: can't write in Claude and Antigravity; runs in Codex.
+3. [ ] Spike: why Codex hooks didn't fire.
+4. [ ] `hooks.yaml` with neutral events mapped per agent in `targets.toml`; `nak hook` runner; vendor hooks off by default. Fixture `kit-block` blocks shell commands containing `KIT-BLOCK-ME`, live in each agent. `log-skill-use` and `session-check`.
+5. [ ] `permissions/<agent>.*` merged as-is; only nak's keys removed.
+6. [ ] A profile's `tools` section in `nak run` (spike flags first).
 
 **Phase 7: instructions, project scope, doctor.** *Done when* CI passes on a clean container.
-- [ ] `instructions/global.md` import line / generated copy per agent (empty file writes nothing).
-- [ ] `[project]` items in `nak list` and the TUI (read-only).
-- [ ] `nak doctor [--quick | --ci]`, `state/<hostname>.json` snapshots, Context and Machines tabs, CI workflow (macOS/Linux also covers symlink mode).
+1. [ ] `instructions/global.md`: import line, or a generated copy for Codex; empty writes nothing.
+2. [ ] `[project]` items in `nak list` and the TUI (read-only).
+3. [ ] Local snapshot after each apply; `nak doctor [--quick | --ci]`; Context tab.
+4. [ ] GitHub Actions (Linux, framework-path pushes + weekly): fast tests, `doctor --ci` with the agent CLIs signed out, sync drift check, vendor audit, weekly `outdated` opening an issue.
+5. [ ] README: local snapshots instead of `state/`; which folders are framework and which are content.
 
-**Phase 8: MCP + plugins (optional).** `mcp.yaml`, `plugins.toml`, writers, tabs.
+**Phase 8: MCP + plugins.**
+1. [ ] `mcp.yaml` writers: Claude via `claude mcp add-json --scope user`, Codex block in `config.toml`, Antigravity `mcp_config.json`; env var names only; only nak's servers removed.
+2. [ ] Fixture `kit-echo` (standard-library Python MCP server). Live: each agent calls it and returns the marker.
+3. [ ] A profile's `mcp` section in `nak run` (spike flags first).
+4. [ ] `plugins.toml` through each agent's plugin commands (spike first), with a local fixture marketplace.
+5. [ ] doctor: pending OAuth, plugin/skill clashes; plain MCP tab.
+
+**End:** one full live run, the proof page, then the real-home check after Nicky approves its plan.
 
 ## Later: library content (after the framework)
 
