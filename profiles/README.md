@@ -33,6 +33,10 @@ frontend-design
 - A name that isn't a skill is an error and stops `nak plan`. A deprecated name is a warning and isn't linked. An agent-only skill (`agents/<agent>/`) is linked only into its own agent, whichever list names it.
 - `nak` reads only `.txt` files, so this README is ignored.
 
+## Planned: profiles hold a whole session setup
+
+Today a profile is a list of skills. The plan is for a profile to hold everything a session can be given: skills, MCP servers, tool limits. It would move to `profiles/<name>.toml` with one section per kind, and `.txt` would stay valid as skills-only. `nak run` and the TUI launcher apply each part through the agent's own per-session launch flags, and refuse what an agent can't do. MCP comes with phase 8 and tool limits with phase 6; see `BUILD-ORDER.md`.
+
 ## Profiles vs roles
 
 A profile decides what **your main agent** has loaded. A role (`roles/`) is a specialist the main agent hands work to. Don't use profiles to simulate specialists.
