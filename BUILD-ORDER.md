@@ -81,11 +81,23 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 8. [x] Docs: root README (Profiles, CLI reference, `nak run`, setup: `nak` must be on PATH for `help`), `profiles/`, `core/`, `nak/` READMEs, `targets.toml` comments.
 9. [x] Proof artifact: every test, planted bug and live run from this phase (https://claude.ai/artifact/75aqR2b8JBFgHhQFzgwciN, private).
 
-**Phase 3: TUI.** *Done when* a skill toggled in the TUI (also over SSH) appears in that machine's agent.
-- [ ] Decide the dependency: Textual as an optional extra (`nak[tui]`) so the core CLI stays standard-library only.
-- [ ] Tabs, all on `core.ops`: Agents (installed / signed in / linked), Skills (skills × agents grid, toggle), Profiles, History (journal + undo). Pending plan shown before `a` applies.
-- [ ] Bare `nak` opens it; tmux popup binding; `core/kit/SKILL.md` (`/kit` bridge).
-- [ ] Tests with Textual's test pilot in a fake home.
+**Phase 3: TUI.** *Done when* a skill toggled in the TUI (also over SSH) appears in that machine's agent, and the launcher starts an agent with the chosen set.
+
+**Keep it simple (Nicky, 2026-12-14):** first iteration is plain and functional: stock Textual widgets, default theme, no polish. Nicky refines the TUI after the whole framework is built. Don't spend effort on looks, extra views or shortcuts beyond the steps below.
+
+Decisions: Textual is an optional extra (`pip install nak[tui]`, pinned to the tested version); core and CLI stay standard-library only, and bare `nak` without it prints how to install it. SSH and tmux are proven in WSL (Ubuntu 22.04) as the "server", over `ssh localhost`; this also covers symlink mode from phase 1.
+
+Steps (one commit each, fast tests + planted-bug checks for every code step):
+1. [ ] `ops.preview(changes)`: a plan for pending on/off changes without writing anything; `ops.apply_changes(changes)` writes `~/.config/nak/enabled` and applies under one lock. `nak enable` / `disable` unchanged.
+2. [ ] `nak run <agent> [--profile X] --with a,b --without c`: one-off sets on top of a profile (or the machine's set); shown as profile `custom`. Unknown names refused.
+3. [ ] `ops.history()` (journal entries for the History tab), `ops.save_profile(name)` (current active set → `profiles/<name>.txt`, refuses to overwrite), `ops.fingerprint()` (mtimes of profiles, skills folders and nak's config files, for refresh).
+4. [ ] `nak/tui/` app skeleton: Textual extra in `pyproject.toml`, bare `nak` opens it, install hint without Textual; refresh when `ops.fingerprint()` changes (poll every 2 s).
+5. [ ] Tabs: Agents (`ops.agents()`), Skills (skills × agents table; space toggles a pending change, enter shows `SKILL.md`), pending plan shown before `a` applies / `esc` discards, Profiles (list, switch, save current), History (journal, `u` undoes).
+6. [ ] Launch tab: agent + profile or ticked skills; unsupported combinations greyed with the reason from `ops.run(..., dry_run=True)`; runs the agent inside `App.suspend()` and refreshes after. Tested with a fake agent program that records its arguments.
+7. [ ] `core/kit/SKILL.md` + `tests.yaml` (`/kit` bridge: with arguments runs the nak command; without, opens a tmux popup when inside tmux, else says to run `nak`). README: tmux binding.
+8. [ ] Tests: Textual Pilot in a fake home for every tab and key (async tests via `asyncio.run`, no extra plugin). Live: Pilot ticks `kit-library-probe` and applies; each signed-in agent must use it.
+9. [ ] WSL proof: nak + Textual + one signed-in agent in Ubuntu; TUI over `ssh localhost` inside tmux toggles a skill and the agent sees it; popup binding opens; symlink mode tests run.
+10. [ ] Docs (root README Interface + CLI reference, `nak/README.md`) and the proof artifact, like phase 2.
 
 **Phase 4: vendor pipeline + testing.** *Done when* `nak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
 - [ ] `skills.lock` format; `nak add <repo> --skill <path>`, `nak outdated`, `nak update <skill>` (diff, audit, test, then apply), `patches/` reapplied after update.
