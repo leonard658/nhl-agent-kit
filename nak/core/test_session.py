@@ -458,3 +458,30 @@ def test_one_off_for_an_unknown_agent(world):
     with pytest.raises(CoreError) as e:
         ops.run("nobody", with_=["help"], dry_run=True)
     assert e.value.code == "unknown_agent"
+
+
+# ---------------------------------------------------------------- tool limits (.toml profiles)
+
+def test_profile_tools_become_claude_tools_flag(fake_repo, nak):
+    import json as _json
+    (fake_repo / "profiles" / "lean.toml").write_text('skills = ["kit-canary"]\ntools = ["read", "grep", "web"]\n')
+    code, out, _ = nak("run", "claude", "--profile", "lean", "--dry-run", "--json")
+    d = _json.loads(out)["data"]
+    assert code == 0 and d["tools"] == ["Read", "Grep", "WebFetch", "WebSearch", "Skill"]
+    assert d["command"][-2:] == ["--tools", "Read,Grep,WebFetch,WebSearch,Skill"]
+
+
+def test_profile_tools_refused_where_unsupported(fake_repo, nak):
+    import json as _json
+    (fake_repo / "profiles" / "lean.toml").write_text('skills = []\ntools = ["read"]\n')     # nothing to add or hide
+    for agent in ("codex", "antigravity"):
+        code, out, _ = nak("run", agent, "--profile", "lean", "--dry-run", "--json")
+        err = _json.loads(out)["error"]
+        assert code == 1 and err["code"] == "session_unsupported" and "can't limit a session's tools" in err["message"]
+
+
+def test_profile_without_tools_adds_no_flag(fake_repo, nak):
+    import json as _json
+    (fake_repo / "profiles" / "lean.toml").write_text('skills = ["kit-canary"]\n')
+    d = _json.loads(nak("run", "claude", "--profile", "lean", "--dry-run", "--json")[1])["data"]
+    assert d["tools"] is None and "--tools" not in d["command"]

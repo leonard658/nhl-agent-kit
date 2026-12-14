@@ -1,0 +1,16 @@
+# Which hooks nak writes into each agent (README "Hooks", hooks/README.md, nak/core/hooks.py).
+# Every hook runs through `nak hook`, which gives the script one neutral JSON object on stdin.
+
+log-skill-use:                  # nak's own: one line per skill load in ~/.local/state/nak/usage.jsonl
+  event: skill-loaded
+  script: log-skill-use.py
+  agents: [claude]              # only Claude Code reports a skill load as its own event
+
+session-check:                  # nak's own: says at session start if the kit has changes not applied
+  event: session-start
+  script: session-check.py
+
+kit-block:                      # test fixture, not a real hook: off here; the live tests turn it on
+  event: before-shell
+  script: kit-block.py
+  enabled: false

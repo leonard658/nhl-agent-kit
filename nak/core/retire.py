@@ -68,14 +68,59 @@ def read_info(folder: Path) -> dict:
 
 
 def _profile_lines(repo: Path, name: str) -> dict[str, list[str]]:
-    """profile -> its lines (kept as written), for profiles that list `name`."""
+    """profile -> its lines (kept as written), for .txt profiles that list `name`."""
     out = {}
     for p in profile_names(repo):
         f = repo / "profiles" / f"{p}.txt"
+        if not f.is_file():
+            continue
         lines = f.read_text(encoding="utf-8").splitlines()
         if any(l.split("#", 1)[0].strip() == name for l in lines):
             out[p] = lines
     return out
+
+
+def _toml_profiles(repo: Path, name: str) -> dict[str, list[str]]:
+    """profile -> its skills list, for .toml profiles that list `name`."""
+    out = {}
+    for p in profile_names(repo):
+        f = repo / "profiles" / f"{p}.toml"
+        if f.is_file():
+            try:
+                skills = tomllib.loads(f.read_text(encoding="utf-8")).get("skills", [])
+            except tomllib.TOMLDecodeError:
+                continue
+            if name in skills:
+                out[p] = list(skills)
+    return out
+
+
+def _edit_toml_skills(f: Path, old: str | None, new: str | None, expect: list[str]):
+    """Change one quoted name in a .toml profile's skills list (old -> new, or drop old, or
+    append new when old is None), keeping the rest of the file as written. Refuses if the
+    result doesn't parse to `expect`."""
+    text = f.read_text(encoding="utf-8")
+    m = re.search(r"(?ms)^skills\s*=\s*\[(.*?)\]", text)
+    if not m:
+        raise RetireError("bad_profile", f"profiles/{f.name}: no skills = [...] list to edit")
+    body = m.group(1)
+    items = [x for x in re.split(r",", body)]
+    names = [x.strip().strip("\"'") for x in items]
+    if old is not None:
+        i = next((k for k, x in enumerate(names) if x == old), None)
+        if i is None:
+            raise RetireError("bad_profile", f"profiles/{f.name}: '{old}' not found in skills")
+        if new is None:
+            del items[i]
+        else:
+            items[i] = items[i].replace(old, new, 1)
+    else:
+        items = [x for x in items if x.strip()] + [f' "{new}"']
+    joined = ",".join(items)
+    out = text[:m.start(1)] + joined + text[m.end(1):]
+    if tomllib.loads(out).get("skills", []) != expect:
+        raise RetireError("bad_profile", f"profiles/{f.name}: couldn't edit its skills list safely; edit it by hand")
+    f.write_text(out, encoding="utf-8")
 
 
 def _write_lines(f: Path, lines: list[str]):
@@ -119,6 +164,16 @@ def deprecate(st: State, name: str, reason: str, replaced_by: str | None = None,
                 new.append(l)
             changed[p] = "swapped" if swapped else "removed"
             _write_lines(st.repo / "profiles" / f"{p}.txt", new)
+        tomls = _toml_profiles(st.repo, name)
+        for p, skills in tomls.items():
+            f = st.repo / "profiles" / f"{p}.toml"
+            if replaced_by is not None and replaced_by not in skills:
+                _edit_toml_skills(f, name, replaced_by, [replaced_by if s == name else s for s in skills])
+                changed[p] = "swapped"
+            else:
+                _edit_toml_skills(f, name, None, [s for s in skills if s != name])
+                changed[p] = "removed"
+        touched = {**touched, **tomls}
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(skill.path), str(dest))
         meta = {"date": (today or date.today()).isoformat(), "reason": reason.strip(), "replaced_by": replaced_by,
@@ -152,12 +207,17 @@ def restore(st: State, name: str) -> dict:
         readded = []
         for p in info.get("profiles") or []:
             f = st.repo / "profiles" / f"{p}.txt"
-            if not f.is_file():
-                continue
-            lines = f.read_text(encoding="utf-8").splitlines()
-            if not any(l.split("#", 1)[0].strip() == name for l in lines):
-                _write_lines(f, lines + [name])
-                readded.append(p)
+            t = st.repo / "profiles" / f"{p}.toml"
+            if f.is_file():
+                lines = f.read_text(encoding="utf-8").splitlines()
+                if not any(l.split("#", 1)[0].strip() == name for l in lines):
+                    _write_lines(f, lines + [name])
+                    readded.append(p)
+            elif t.is_file():
+                skills = tomllib.loads(t.read_text(encoding="utf-8")).get("skills", [])
+                if name not in skills:
+                    _edit_toml_skills(t, None, name, skills + [name])
+                    readded.append(p)
     return {"skill": name, "to": back.as_posix(), "profiles": readded, "info": info}
 
 

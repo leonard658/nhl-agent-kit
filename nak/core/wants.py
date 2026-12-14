@@ -12,6 +12,14 @@ agent takes it (agents are data):
                                        [skills.bundled] enabled
                     missing            the agent has no control; its section is ignored (warning)
 
+  roles/*.md      targets.toml `agents`, `agent_format` (nak/core/roles.py): one generated
+                  file per agent; nak removes its own files no role wants any more
+  hooks/hooks.yaml targets.toml `hooks`, `hooks_format`, `hook_events` (nak/core/hooks.py)
+  permissions/    targets.toml `permissions`: "json" merges permissions/<agent>.json into
+                  the agent's settings file key by key (lists item by item); "toml-block"
+                  puts permissions/<agent>.toml into nak's block in its config file.
+                  Keys that would replace the system prompt stop the plan.
+
 Problems at level "error" stop the plan (a broken file must not half-apply).
 """
 from __future__ import annotations
@@ -23,6 +31,9 @@ from nak.core.files import BlockWant, JsonWant
 from nak.core.state import Problem, State
 
 OVERRIDES = ("on", "name-only", "user-invocable-only", "off")
+# Keys that replace or edit an agent's built-in system prompt: never merged (README "Global instructions").
+PROMPT_KEYS = {"outputStyle", "systemPrompt", "system_prompt", "instructions", "model_instructions_file",
+               "experimental_instructions_file", "customSystemPrompt"}
 
 
 def _toml(repo: Path, name: str, problems: list[Problem]) -> dict:
@@ -108,10 +119,81 @@ def _builtins_wants(st: State, problems: list[Problem], out: dict):
             out["block_wants"].append(BlockWant(settings, agent, [("built-in skills (builtins.toml)", "\n\n".join(parts))]))
 
 
+# ---------------------------------------------------------------- permissions/
+
+def _flatten(d: dict, prefix: tuple = ()) -> tuple[dict, list]:
+    keys, items = {}, []
+    for k, v in d.items():
+        p = prefix + (k,)
+        if isinstance(v, dict) and v:
+            k2, i2 = _flatten(v, p)
+            keys.update(k2)
+            items += i2
+        elif isinstance(v, list):
+            items += [(p, x) for x in v]
+        else:
+            keys[p] = v
+    return keys, items
+
+
+def _prompt_keys(data, path=()) -> list[str]:
+    found = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k in PROMPT_KEYS:
+                found.append(".".join(path + (k,)))
+            found += _prompt_keys(v, path + (k,))
+    return found
+
+
+def _permission_wants(st: State, problems: list[Problem], out: dict):
+    import json
+    d = st.repo / "permissions"
+    if not d.is_dir():
+        return
+    for agent_id, agent in st.agents.items():
+        how = agent.config.get("permissions")
+        files = [f for f in (d / f"{agent_id}.json", d / f"{agent_id}.toml") if f.is_file()]
+        if not files:
+            continue
+        rel = f"permissions/{files[0].name}"
+        if not how:
+            problems.append(Problem("warning", "no_permissions", f"{rel}: {agent.name} has no permissions key in "
+                                                                 "targets.toml; not merged"))
+            continue
+        f = files[0]
+        settings = agent.paths.get("settings")
+        try:
+            data = json.loads(f.read_text(encoding="utf-8")) if f.suffix == ".json" else \
+                tomllib.loads(f.read_text(encoding="utf-8"))
+        except (ValueError, tomllib.TOMLDecodeError) as e:
+            problems.append(Problem("error", "bad_permissions", f"{rel}: {e}", f))
+            continue
+        bad = _prompt_keys(data)
+        if bad:
+            problems.append(Problem("error", "system_prompt_key", f"{rel}: {', '.join(bad)} would replace "
+                                                                  f"{agent.name}'s built-in system prompt; nak never sets it", f))
+            continue
+        if how == "json" and f.suffix == ".json" and isinstance(data, dict):
+            keys, items = _flatten(data)
+            out["json_wants"].append(JsonWant(settings, agent_id, keys=keys, items=items, what="permissions"))
+        elif how == "toml-block" and f.suffix == ".toml":
+            out["block_wants"].append(BlockWant(settings, agent_id, [(f"permissions ({rel})", f.read_text(encoding="utf-8"))]))
+        else:
+            problems.append(Problem("error", "bad_permissions", f"{rel}: {agent.name} takes permissions as "
+                                                                f"{'a .json object' if how == 'json' else 'a .toml file'}", f))
+
+
 # ---------------------------------------------------------------- entry point
 
 def collect(st: State) -> tuple[dict, list[Problem]]:
+    from nak.core import hooks, roles
     out = {"json_wants": [], "block_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {}}
     problems: list[Problem] = []
     _builtins_wants(st, problems, out)
+    fw, managed = roles.role_wants(st, problems)
+    out["file_wants"] += fw
+    out["managed_dirs"].update(managed)
+    out["json_wants"] += hooks.hook_wants(st, problems)
+    _permission_wants(st, problems, out)
     return out, problems

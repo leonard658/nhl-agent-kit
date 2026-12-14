@@ -253,11 +253,11 @@ def _profile_file() -> Path:
 
 
 def _check_profile(st: State, name: str):
-    if not PROFILE_NAME.match(name) or name.endswith(".txt"):
+    if not PROFILE_NAME.match(name) or name.endswith((".txt", ".toml")):
         raise CoreError("bad_profile_name", f"'{name}' isn't a profile name (letters, digits, - _ .)")
     if name not in statemod.profile_names(st.repo):
         have = ", ".join(statemod.profile_names(st.repo)) or "none"
-        raise CoreError("unknown_profile", f"no profile '{name}' (profiles/{name}.txt); have: {have}")
+        raise CoreError("unknown_profile", f"no profile '{name}' (profiles/{name}.txt or .toml); have: {have}")
 
 
 def profiles() -> dict:
@@ -265,8 +265,9 @@ def profiles() -> dict:
     st = load()
     rows = []
     for name in statemod.profile_names(st.repo):
-        lines = statemod._read_list(st.repo / "profiles" / f"{name}.txt")
-        rows.append({"name": name, "current": name == st.profile, "skills": [l for _, l in lines]})
+        skills = [s for _, s in statemod.profile_skills(st.repo, name, [])]
+        rows.append({"name": name, "current": name == st.profile, "skills": skills,
+                     **statemod.profile_session(st.repo, name)})
     return {"current": st.profile, "profiles": rows, "problems": _problems(st)}
 
 
@@ -293,7 +294,7 @@ def save_profile(name: str) -> dict:
     it). A profile is one list for every agent, so it holds every skill active for at least
     one agent; skills on for only some agents are listed in `differs`. Never overwrites."""
     st = load()
-    if not PROFILE_NAME.match(name) or name.endswith(".txt"):
+    if not PROFILE_NAME.match(name) or name.endswith((".txt", ".toml")):
         raise CoreError("bad_profile_name", f"'{name}' isn't a profile name (letters, digits, - _ .)")
     f = st.repo / "profiles" / f"{name}.txt"
     if f.exists() or name in statemod.profile_names(st.repo):

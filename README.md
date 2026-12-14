@@ -678,6 +678,7 @@ nak/
 | `nak test <skill> [--agent X]` | Run the skill's `tests.yaml` in each signed-in agent; exits 1 if a case fails |
 | `nak deprecate <skill> --reason … [--replaced-by s]` / `nak deprecate --agent <name>` | Retire a skill or an agent |
 | `nak restore <skill>` / `nak restore --agent <name>` | Bring it back |
+| `nak hook <name> --agent <id> --event <event>` | Run one hook from `hooks/hooks.yaml`; what agents' hook configs call (not for people) |
 | `nak doctor [--quick \| --ci]` | Health checks |
 
 Every command takes `--json`, `--home <dir>` (use that folder as `~`; same as `NAK_HOME`) and `--repo <dir>` (same as `NAK_REPO`).

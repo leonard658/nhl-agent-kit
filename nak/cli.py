@@ -448,6 +448,24 @@ def cmd_restore(args):
     return Result(d, f"{args.skill} is back at {d['to']}{back}. nak apply relinks it. Commit the change.")
 
 
+def cmd_hook(args):
+    """What every agent's hook config calls. Never raises: a broken hook must not break the agent."""
+    from nak.core import hooks, paths, state
+    stdin_text = sys.stdin.read() if not sys.stdin.isatty() else ""
+    repo = paths.repo_root()
+    try:
+        cfg = state.load_agents(repo).get(args.agent)
+        style = (cfg.config.get("hook_block") if cfg else None) or "exit2"
+        code, out, err = hooks.run(args.name, args.agent, args.event, stdin_text, repo, style)
+    except Exception as e:                                   # fail open
+        code, out, err = 0, ("{}" if args.agent == "antigravity" else ""), f"nak hook {args.name}: {e}; allowed"
+    if out:
+        sys.stdout.write(out + ("" if out.endswith("\n") else "\n"))
+    if err:
+        sys.stderr.write(err if err.endswith("\n") else err + "\n")
+    raise SystemExit(code)
+
+
 TUI_VERSION = "8.2.8"            # the Textual version the TUI is tested with (pyproject's nak[tui])
 
 
@@ -468,7 +486,7 @@ def cmd_tui(args):
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
-         "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore}
+         "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook}
 
 
 # ---------------------------------------------------------------- parser
@@ -529,6 +547,9 @@ COMMANDS = {
                     p.add_argument("--replaced-by", metavar="SKILL", help="swap this skill into profiles instead"))),
     "restore":   ("Bring back a retired skill (or --agent)", lambda p: (
                     p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="bring back a retired agent"))),
+    "hook":      ("Run a hook (what agents' hook configs call)", lambda p: (
+                    p.add_argument("name"), p.add_argument("--agent", required=True),
+                    p.add_argument("--event", required=True))),
     "doctor":    ("Health checks", lambda p: (
                     g := p.add_mutually_exclusive_group(),
                     g.add_argument("--quick", action="store_true"), g.add_argument("--ci", action="store_true"))),

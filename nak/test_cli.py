@@ -10,8 +10,8 @@ from nak.cli import COMMANDS, EXIT_NOT_BUILT
 
 # The minimum arguments each command needs to parse.
 ARGS = {"show": ["kit-canary"], "enable": ["kit-canary"], "disable": ["kit-canary"],
-        "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["owner/repo", "--skill", "x"],
-        "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary"],
+        "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["./no-such-folder", "--skill", "x"],
+        "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary", "--agent", "no-such-agent"],   # never starts a real agent
         "deprecate": ["kit-canary"], "restore": ["kit-canary"]}
 
 
@@ -21,7 +21,7 @@ def test_version(nak):
     assert e.value.code == 0
 
 
-@pytest.mark.parametrize("command", list(COMMANDS))
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c != "hook"])   # hook speaks each agent's protocol
 def test_every_command_takes_json(nak, fake_repo, command):
     code, out, err = nak(command, *ARGS.get(command, []), "--json")
     body = json.loads(out)

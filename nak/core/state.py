@@ -14,6 +14,13 @@ Skill sources:
 
 Active set for an agent = the selected profile, then the lines of the local
 enabled file in order (later lines win), keeping only skills available to it.
+
+A profile is profiles/<name>.txt (one skill per line) or profiles/<name>.toml, which
+can also hold what a session gets besides skills (used by nak run):
+
+    skills = ["help", "kit"]
+    tools  = ["read", "grep", "glob"]   # neutral tool names: the only tools a session gets
+    mcp    = ["context7"]               # MCP servers from mcp.yaml (phase 8)
 """
 from __future__ import annotations
 
@@ -27,6 +34,8 @@ from nak.core import paths
 from nak.core.errors import CoreError
 
 PROFILE_DEFAULT = "default"
+NEUTRAL_TOOLS = ("read", "grep", "glob", "edit", "write", "shell", "web")
+PROFILE_KEYS = ("skills", "tools", "mcp")
 REQUIRED_AGENT_KEYS = ("name", "cli", "skills")
 PATH_KEYS = ("skills", "agents", "settings", "hooks", "mcp", "instructions")
 
@@ -86,6 +95,7 @@ class State:
     profile: str
     active: dict[str, list[Skill]]      # agent id -> skills to link, sorted by name
     problems: list[Problem] = field(default_factory=list)
+    session: dict = field(default_factory=dict)     # the profile's tools / mcp lists (.toml profiles)
 
     @property
     def errors(self) -> list[Problem]:
@@ -339,17 +349,10 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
     # wanted[agent] = set of names
     wanted = {a: set() for a in agents}
 
-    pf = repo / "profiles" / f"{profile}.txt"
-    if not pf.is_file():
-        problems.append(Problem("error", "no_profile", f"profile '{profile}' not found ({pf})", pf))
-    else:
-        for n, line in _read_list(pf):
-            where = f"profiles/{profile}.txt:{n}"
-            if len(line.split()) != 1:
-                problems.append(Problem("error", "bad_profile_line", f"{where}: one skill name per line", pf))
-            elif _check_name(line, where, skills, deprecated, problems):
-                for a in agents:
-                    wanted[a].add(line)
+    for where, line in profile_skills(repo, profile, problems):
+        if _check_name(line, where, skills, deprecated, problems):
+            for a in agents:
+                wanted[a].add(line)
 
     ef = config_dir() / "enabled"
     if enabled is None and ef.is_file():
@@ -383,11 +386,78 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
             for a, names in wanted.items()}
 
 
+# ---------------------------------------------------------------- profiles
+
+def profile_file(repo: Path, name: str) -> Path | None:
+    for ext in (".txt", ".toml"):
+        f = repo / "profiles" / f"{name}{ext}"
+        if f.is_file():
+            return f
+    return None
+
+
+def _profile_toml(f: Path, problems: list[Problem]) -> dict | None:
+    try:
+        data = tomllib.loads(f.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        problems.append(Problem("error", "bad_profile", f"profiles/{f.name}: {e}", f))
+        return None
+    bad = sorted(set(data) - set(PROFILE_KEYS))
+    if bad:
+        problems.append(Problem("error", "bad_profile", f"profiles/{f.name}: unknown key(s) {', '.join(bad)} "
+                                                        f"(a profile has {', '.join(PROFILE_KEYS)})", f))
+        return None
+    for k in PROFILE_KEYS:
+        v = data.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+            problems.append(Problem("error", "bad_profile", f"profiles/{f.name}: {k} must be a list of names", f))
+            return None
+    unknown = [t for t in data.get("tools", []) if t not in NEUTRAL_TOOLS]
+    if unknown:
+        problems.append(Problem("error", "bad_profile", f"profiles/{f.name}: unknown tool(s) {', '.join(unknown)} "
+                                                        f"(neutral names: {', '.join(NEUTRAL_TOOLS)})", f))
+        return None
+    return data
+
+
+def profile_skills(repo: Path, name: str, problems: list[Problem]) -> list[tuple[str, str]]:
+    """(where, skill name) for each skill a profile lists; problems for a missing or broken one."""
+    if len([e for e in (".txt", ".toml") if (repo / "profiles" / f"{name}{e}").is_file()]) > 1:
+        problems.append(Problem("error", "duplicate_profile", f"profiles/{name}.txt and profiles/{name}.toml both exist"))
+        return []
+    f = profile_file(repo, name)
+    if f is None:
+        problems.append(Problem("error", "no_profile", f"profile '{name}' not found ({repo / 'profiles' / name}.txt or .toml)"))
+        return []
+    if f.suffix == ".toml":
+        data = _profile_toml(f, problems)
+        return [(f"profiles/{f.name}", s) for s in (data or {}).get("skills", [])]
+    out = []
+    for n, line in _read_list(f):
+        where = f"profiles/{f.name}:{n}"
+        if len(line.split()) != 1:
+            problems.append(Problem("error", "bad_profile_line", f"{where}: one skill name per line", f))
+        else:
+            out.append((where, line))
+    return out
+
+
+def profile_session(repo: Path, name: str) -> dict:
+    """A .toml profile's tools / mcp lists ({} for .txt profiles or broken files)."""
+    f = profile_file(repo, name)
+    if f is None or f.suffix != ".toml":
+        return {}
+    data = _profile_toml(f, []) or {}
+    return {k: data[k] for k in ("tools", "mcp") if k in data}
+
+
 # ---------------------------------------------------------------- entry point
 
 def profile_names(repo: Path) -> list[str]:
     d = repo / "profiles"
-    return sorted(f.stem for f in d.glob("*.txt") if f.is_file()) if d.is_dir() else []
+    if not d.is_dir():
+        return []
+    return sorted({f.stem for f in d.iterdir() if f.is_file() and f.suffix in (".txt", ".toml")})
 
 
 def load(repo: Path | None = None, profile: str | None = None, enabled: str | None = None) -> State:
@@ -401,4 +471,5 @@ def load(repo: Path | None = None, profile: str | None = None, enabled: str | No
     skills, deprecated = find_skills(repo, set(agents), problems)
     profile = profile or selected_profile()
     active = active_sets(repo, agents, skills, deprecated, profile, problems, enabled)
-    return State(repo, paths.home(), agents, skills, deprecated, profile, active, problems)
+    return State(repo, paths.home(), agents, skills, deprecated, profile, active, problems,
+                 profile_session(repo, profile))

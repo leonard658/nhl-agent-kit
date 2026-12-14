@@ -11,8 +11,20 @@
 #                  anything else = not (`nak agents`, the TUI's Agents tab, the live checks)
 #   skills         folder that receives one symlink per active skill
 #   agents         folder for roles (custom agents / subagents)
-#   agent_format   "md"   = link roles/<name>.md as-is (YAML frontmatter + body)
-#                  "toml" = generate <name>.toml from the role
+#   agent_format   "md"   = generate <name>.md (YAML frontmatter + body) from roles/<name>.md
+#                  "toml" = generate <name>.toml from the role (nak/core/roles.py)
+#   role_tools     how an md role's tools are written: "csv" (tools: Read, Grep) or "list" (default)
+#   role_extra     extra frontmatter keys for md roles (Antigravity: subagent / mainAgent)
+#   hooks_format   how hooks/hooks.yaml is written into the `hooks` file (nak/core/hooks.py):
+#                    "settings-json" = "hooks": {Event: [{matcher, hooks}]} inside settings.json
+#                    "hooks-json"    = the same shape in its own hooks.json
+#                    "named-json"    = {"nak-<hook>": {Event: [...]}} (Antigravity)
+#   hook_events    neutral event -> "Event" or "Event|matcher"; events not listed aren't written
+#   hook_block     how a hook blocks: "exit2" (exit 2, reason on stderr) or "json-deny"
+#                  (stdout {"decision": "deny", "reason": ...})
+#   hook_trust     "review" = the agent runs new or changed hooks only after you trust them
+#   permissions    how permissions/<agent>.* is merged: "json" (keys into settings) or
+#                  "toml-block" (into nak's block in the settings file); missing = not merged
 #   settings       the agent's main settings file (`nak` merges only its own keys)
 #   hooks          file `nak` writes hook entries into
 #   mcp            where MCP servers go; "cli" = use the agent's own CLI, not a file
@@ -42,6 +54,9 @@
 #                    "skill-overrides" = --settings <file> with {"skillOverrides": {name: "off"}}
 #                    "skills-config"   = -c 'skills.config=[{name="<name>",enabled=false}]'
 #                  missing = can't; nak run refuses a profile that would drop one
+#   session_tools  how `nak run` gives a session only a .toml profile's `tools`:
+#                    "tools-flag" = --tools <names> (plus session_tools_always, e.g. Skill)
+#                  missing = can't; nak run refuses a profile with tools
 #
 # Neutral tool names: read, grep, glob, edit, write, shell, web
 # Neutral model names: fast, strong, inherit
@@ -61,7 +76,10 @@
 #     [mcp_servers.<name>] to config.toml.
 #   junctions (2026-12-13): Claude Code and Codex discover skills through a junction;
 #     Antigravity's discovery skips them (see `junctions` below).
-#   hooks and mcp paths: not tested for claude or antigravity yet (build-order items 10 and 14).
+#   hooks (2026-12-14): a PreToolUse hook blocked a shell command live in all three (Claude Code
+#     settings.json, Codex hooks.json with its trust bypassed, Antigravity project .agents/hooks.json).
+#     Codex runs hooks only after they're trusted in /hooks (that's why none fired in phase 1).
+#   mcp paths: not tested yet (phase 8).
 
 [claude]
 name         = "Claude Code"
@@ -78,10 +96,17 @@ import       = "@{path}"
 tool_limits  = "allowlist"
 tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = "Bash", web = ["WebFetch", "WebSearch"] }
 models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
+role_tools   = "csv"
+hooks_format = "settings-json"
+hook_events  = { before-shell = "PreToolUse|Bash", after-edit = "PostToolUse|Edit|MultiEdit|Write", session-start = "SessionStart", stop = "Stop", skill-loaded = "PreToolUse|Skill" }
+hook_block   = "exit2"
+permissions  = "json"
 project_skills = ".claude/skills"
 builtins       = "skill-overrides"            # checked live 2026-12-14: "off" drops it from the session's skills
 session_add    = "add-dir"                    # checked live 2026-12-14 (Claude Code 2.1.316)
 session_remove = "skill-overrides"
+session_tools  = "tools-flag"
+session_tools_always = ["Skill"]              # so the session can still load skills
 
 [codex]
 name         = "Codex"
@@ -98,6 +123,11 @@ import       = "copy"                         # Codex AGENTS.md has no import sy
 tool_limits  = "none"                         # a role can set model and instructions only; the sandbox is inherited from the parent session
 tools        = {}
 models       = { fast = "gpt-5.6-luna", strong = "gpt-6-astra", inherit = "" }   # "" = omit the model key
+hooks_format = "hooks-json"
+hook_events  = { before-shell = "PreToolUse|^Bash$", after-edit = "PostToolUse|^apply_patch$", session-start = "SessionStart", stop = "Stop" }
+hook_block   = "exit2"
+hook_trust   = "review"                       # new hooks run only once trusted in /hooks
+permissions  = "toml-block"
 project_skills = ".agents/skills"
 builtins       = "skills-config"              # checked live 2026-12-14 (0.153.4): by name, in the user config.toml
 session_remove = "skills-config"              # checked live 2026-12-14; adding would need a second CODEX_HOME
@@ -118,6 +148,13 @@ import       = "@[global]({path})"            # rule files expand @[label](path)
 tool_limits  = "allowlist"                    # omitting `tools` gives only a small read-only default set
 tools        = { read = "read_file", grep = "read_file", glob = "read_file", edit = "edit_file", write = "write_file", shell = ["run_command", "manage_task"], web = "search_web" }
 models       = {}                             # agent frontmatter has no model field
-# no builtins: no bundled skills reported and no setting for them (1.5.30)
+role_tools   = "list"
+role_extra   = { subagent = true, mainAgent = false }
+hooks_format = "named-json"
+hook_events  = { before-shell = "PreToolUse|run_command", after-edit = "PostToolUse|write_to_file|replace_file_content|multi_replace_file_content", session-start = "SessionStart", stop = "Stop" }
+hook_block   = "json-deny"
+# no permissions key: where its permission settings live isn't documented for the CLI
+# no builtins: its built-in skills (~/.gemini/antigravity-cli/builtin/skills) are mounted by
+# name and have no setting to turn them off (1.5.30)
 project_skills = ".agents/skills"             # project scope reads .agents/skills (needs a copy, not a junction)
 # no session_add / session_remove: no documented setting for skills (1.5.30), so nak run refuses

@@ -11,6 +11,13 @@ rather than falling back to switching the global set.
   session_remove "skill-overrides"  --settings <dir>/settings.json with {"skillOverrides": {"<name>": "off"}} (Claude Code)
                  "skills-config"    -c 'skills.config=[{name="<name>",enabled=false}]' (Codex)
 
+A .toml profile's `tools` list (neutral names) limits the session's tools:
+
+  session_tools  "tools-flag"       --tools <the agent's names, comma-separated>, plus the
+                                    tools that keep skills usable (session_tools_always)
+                                    (Claude Code)
+                 missing            the agent can't; nak run refuses a profile with tools
+
 Session folders (<dir>) are run/<agent>/<hash of exactly what they hold>, so different
 skill sets never share one and sessions can run side by side. prepare() changes only
 what differs, so starting a session never disturbs one already using the folder.
@@ -47,6 +54,7 @@ class Session:
     remove: list[str]                   # linked by nak, not in the profile: hidden for this session
     keep: list[str]                     # linked and in the profile
     flags: list[str]                    # agent arguments that do the above
+    tools: list[str] | None = None      # the agent's own tool names, when the profile limits them
     session_dir: Path | None = None     # holds the added skills' links (add-dir)
     sources: dict = field(default_factory=dict)     # added skill name -> its folder in the repo
     settings: dict | None = None        # written to <session_dir>/settings.json (skill-overrides)
@@ -54,7 +62,7 @@ class Session:
 
     def to_dict(self) -> dict:
         return {"agent": self.agent, "profile": self.profile, "add": self.add, "remove": self.remove,
-                "keep": self.keep, "flags": self.flags,
+                "keep": self.keep, "flags": self.flags, "tools": self.tools,
                 "session_dir": str(self.session_dir) if self.session_dir else None,
                 "settings": self.settings, "warnings": self.warnings}
 
@@ -115,6 +123,23 @@ def build(now: State, target: State, agent_id: str, fix: str | None = None) -> S
     elif s.remove and remove_kind == "skills-config":
         rules = ",".join(f"{{name={json.dumps(n)},enabled=false}}" for n in s.remove)
         s.flags += ["-c", f"skills.config=[{rules}]"]
+    tools = (target.session or {}).get("tools")
+    if tools is not None:
+        if agent.config.get("session_tools") != "tools-flag":
+            raise CoreError("session_unsupported",
+                            f"{agent.name} can't limit a session's tools (profile '{target.profile}' lists tools: "
+                            f"{', '.join(tools)}). Use a profile without tools for {agent.name}.")
+        names = []
+        for t in tools:
+            v = (agent.config.get("tools") or {}).get(t)
+            for x in ([v] if isinstance(v, str) else (v or [])):
+                if x not in names:
+                    names.append(x)
+        for x in agent.config.get("session_tools_always") or []:
+            if x not in names:
+                names.append(x)
+        s.tools = names
+        s.flags += ["--tools", ",".join(names)]
     return s
 
 
