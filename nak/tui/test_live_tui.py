@@ -36,7 +36,9 @@ MODE = {"antigravity": "copy"}          # Antigravity skips junctions (see test_
 def apply_in_tui(project: Path, mode: str, tick: bool, monkeypatch) -> str:
     monkeypatch.setenv("NAK_HOME", str(project))
     monkeypatch.setenv("NAK_REPO", str(REPO))
-    monkeypatch.setattr(statusmod, "all_status", lambda agents: {})          # no auth calls from the TUI
+    monkeypatch.setattr(statusmod, "all_status", lambda agents: {             # no auth calls from the TUI
+        a: statusmod.AgentStatus(a, ag.name, ag.cli, True, None, "not checked in this test")
+        for a, ag in agents.items()})
 
     async def go():
         app = NakApp(poll=None, mode=mode)
@@ -80,7 +82,8 @@ def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
         else:
             home = liveproof.codex_home(Path(REAL_HOME) / ".codex", tmp_path / "codex-home")
             try:
-                ev = liveproof.codex(PROMPT, project, {**env, "CODEX_HOME": str(home)}, skill_md, project / FOLDER[agent])
+                ev = liveproof.codex(PROMPT, project, {**env, "CODEX_HOME": str(home)}, skill_md, project / FOLDER[agent],
+                                     skill=SKILL)
             finally:
                 shutil.rmtree(home, ignore_errors=True)
     except liveproof.AgentMissing as e:
