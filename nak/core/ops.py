@@ -205,6 +205,28 @@ def set_profile(name: str) -> dict:
     return {"profile": name, "previous": previous, "changed": previous != name, "file": str(f)}
 
 
+# ---------------------------------------------------------------- run
+
+def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
+        dry_run: bool = False) -> dict:
+    """Start an agent with a profile's skill set for that session only (nak/core/session.py).
+    The agent's skills folder is never touched. dry_run: work out the command, write nothing."""
+    from nak.core import session as sessmod
+    extra = list(extra or [])
+    now = load()
+    if profile is not None:
+        _check_profile(now, profile)
+    s = sessmod.build(now, load(profile=profile or now.profile), agent)
+    a = now.agents[agent]
+    out = {**s.to_dict(), "command": sessmod.display(a, s, extra), "dry_run": dry_run, "exit_code": None}
+    if dry_run:
+        return out
+    cmd = sessmod.command(a, s, extra)
+    sessmod.prepare(s, a, now.repo)
+    out["exit_code"] = subprocess.run(cmd).returncode      # the agent gets this terminal
+    return out
+
+
 # ---------------------------------------------------------------- sync
 
 def git_pull(repo: Path) -> dict:

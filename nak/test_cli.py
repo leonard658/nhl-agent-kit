@@ -10,7 +10,7 @@ from nak.cli import COMMANDS, EXIT_NOT_BUILT
 
 # The minimum arguments each command needs to parse.
 ARGS = {"show": ["kit-canary"], "enable": ["kit-canary"], "disable": ["kit-canary"],
-        "profile": ["default"], "run": ["claude"], "add": ["owner/repo", "--skill", "x"],
+        "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["owner/repo", "--skill", "x"],
         "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary"],
         "deprecate": ["kit-canary"], "restore": ["kit-canary"]}
 

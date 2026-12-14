@@ -32,6 +32,7 @@ def not_built(args):
 class Result:
     data: object                 # what --json prints
     text: str | None = None      # what a person sees
+    code: int = 0                # exit code (nak run passes on the agent's)
 
 
 # ---------------------------------------------------------------- text helpers
@@ -236,6 +237,30 @@ def cmd_profile(args):
     return Result(d, "\n".join(x for x in (head, _plan_text(p, st.repo), tail) if x))
 
 
+def _session_text(d) -> str:
+    parts = [f"+{n}" for n in d["add"]] + [f"-{n}" for n in d["remove"]]
+    return (f"{d['agent']} with profile {d['profile']}: "
+            + (" ".join(parts) if parts else "same skills as every session"))
+
+
+def cmd_run(args):
+    import shlex
+    from nak.core import ops
+    extra = args.agent_args             # argparse already dropped the first --; a second one is the agent's
+    if not args.dry_run and not args.json:
+        d = ops.run(args.agent, args.profile, extra, dry_run=True)        # check first, say what happens
+        for w in d["warnings"]:
+            print(f"warning: {w}", file=sys.stderr)
+        print(f"nak run: {_session_text(d)}", file=sys.stderr)
+    d = ops.run(args.agent, args.profile, extra, dry_run=args.dry_run)
+    if args.dry_run:
+        if not args.json:
+            for w in d["warnings"]:
+                print(f"warning: {w}", file=sys.stderr)
+        return Result(d, "\n".join([_session_text(d), shlex.join(d["command"])]))
+    return Result(d, None, d["exit_code"])
+
+
 def cmd_enable(args):
     return _toggle(args, True)
 
@@ -245,7 +270,8 @@ def cmd_disable(args):
 
 
 BUILT = {"agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
-         "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile}
+         "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
+         "run": cmd_run}
 
 
 # ---------------------------------------------------------------- parser
@@ -277,7 +303,11 @@ COMMANDS = {
     "enable":    ("Add a skill to the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "disable":   ("Remove a skill from the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "profile":   ("Show profiles, or switch this machine's active set", lambda p: p.add_argument("name", nargs="?")),
-    "run":       ("Launch an agent with a profile for one session", lambda p: (p.add_argument("agent"), p.add_argument("--profile"))),
+    "run":       ("Launch an agent with a profile for one session", lambda p: (
+                    p.add_argument("agent"),
+                    p.add_argument("--profile", help="default: this machine's profile"),
+                    p.add_argument("--dry-run", action="store_true", help="show the command; start nothing, write nothing"),
+                    p.add_argument("agent_args", nargs="*", metavar="-- ARGS", help="passed to the agent after --"))),
     "add":       ("Vendor a downloaded skill", lambda p: (p.add_argument("repo"), p.add_argument("--skill", required=True))),
     "outdated":  ("Vendor skills with upstream changes", lambda p: None),
     "update":    ("Diff + audit + test, then apply", lambda p: p.add_argument("skill")),
@@ -345,6 +375,6 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     if isinstance(result, Result):
         emit(args, True, data=result.data if args.json else result.text)
-    else:
-        emit(args, True, data=result)
+        return result.code
+    emit(args, True, data=result)
     return EXIT_OK
