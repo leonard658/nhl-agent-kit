@@ -24,6 +24,7 @@ nak/
 - **Only `core/` touches disk** or calls agents' own CLIs. The CLI and TUI call `core.ops` and nothing else, so they can never behave differently.
 - **Every change goes through a plan.** Build the plan, show it, then apply. No direct writes from ops.
 - **Pending changes (TUI).** `ops.preview([Change(skill, on, agent)])` works out the new `~/.config/nak/enabled` text and its plan without writing anything; `ops.apply_changes(preview)` writes that file and applies the plan together under nak's lock, and refuses if the file or the agents' folders changed since the preview (the plan applied is the plan shown). If applying fails, the file is put back. `nak enable` / `disable` use the same line editing and write straight away.
+- **TUI helpers.** `ops.history()` (journal entries, which one `nak undo` reverts next), `ops.save_profile(name)` (this machine's active set as a new `profiles/<name>.txt`; never overwrites; lists skills that are on for only some agents), `ops.fingerprint()` (file times and names of everything nak shows; the TUI polls it to refresh).
 - **Back up before writing** any agent's own file; record every apply in the journal so `nak undo` works.
 - **Merge, never overwrite** agent settings files; touch only keys `nak` owns.
 - **Never replace an agent's built-in system prompt.** Writers have no code path for Claude Code's `--system-prompt` / output styles or Codex's `instructions` / `model_instructions_file`. `audit` flags these keys in any config `nak` merges; `doctor` warns if one is set on the machine.

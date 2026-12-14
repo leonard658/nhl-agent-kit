@@ -3,15 +3,18 @@
 Each function returns plain data (dicts, lists, Plan) and raises CoreError on failure.
 Agent folders are written only through plan.apply / plan.undo. The only other files
 written here are nak's own per-machine choices, ~/.config/nak/enabled and
-~/.config/nak/profile.
+~/.config/nak/profile, and a new profiles/<name>.txt from save_profile (never an
+existing one).
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from nak.core import paths
 from nak.core import plan as planmod
 from nak.core import state as statemod
 from nak.core.errors import CoreError
@@ -279,6 +282,101 @@ def set_profile(name: str) -> dict:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(name + "\n", encoding="utf-8")
     return {"profile": name, "previous": previous, "changed": previous != name, "file": str(f)}
+
+
+def save_profile(name: str) -> dict:
+    """Save this machine's active set as profiles/<name>.txt in the repo (commit it to share
+    it). A profile is one list for every agent, so it holds every skill active for at least
+    one agent; skills on for only some agents are listed in `differs`. Never overwrites."""
+    st = load()
+    if not PROFILE_NAME.match(name) or name.endswith(".txt"):
+        raise CoreError("bad_profile_name", f"'{name}' isn't a profile name (letters, digits, - _ .)")
+    f = st.repo / "profiles" / f"{name}.txt"
+    if f.exists() or name in statemod.profile_names(st.repo):
+        raise CoreError("profile_exists", f"profiles/{name}.txt already exists; pick another name")
+    if st.errors:
+        raise CoreError("state_errors", "fix these first: " + "; ".join(e.message for e in st.errors))
+    names = sorted({s.name for skills in st.active.values() for s in skills})
+    differs = sorted(n for n in names
+                     if not all(any(s.name == n for s in st.active[a])
+                                for a in st.agents if st.skills[n].available_to(a)))
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f".{f.name}.nak-tmp")
+    tmp.write_text(f"# saved by nak from profile '{st.profile}' plus this machine's changes\n"
+                   + "".join(n + "\n" for n in names), encoding="utf-8")
+    os.replace(tmp, f)
+    return {"profile": name, "file": str(f), "skills": names, "differs": differs, "from": st.profile}
+
+
+# ---------------------------------------------------------------- history
+
+def history() -> dict:
+    """The change journal, newest first: what each apply linked and removed, and whether
+    `nak undo` would revert it next."""
+    recs = planmod.history()
+    nxt = next((r["id"] for r in recs if r["status"] in ("applied", "partial") and r["steps"]), None)
+    rows = []
+    for r in recs:
+        ops_ = [o for o in r.get("steps", []) if o.get("op") in ("create", "remove")]
+        rows.append({"id": r["id"], "when": _when(r["id"]), "status": r["status"],
+                     "linked": [Path(o["path"]).name + " → " + Path(o["path"]).parent.as_posix()
+                                for o in ops_ if o["op"] == "create"],
+                     "removed": [Path(o["path"]).name + " → " + Path(o["path"]).parent.as_posix()
+                                 for o in ops_ if o["op"] == "remove"],
+                     "skipped": len(r.get("skipped", [])), "error": r.get("error"),
+                     "undo_next": r["id"] == nxt})
+    return {"entries": rows}
+
+
+def _when(stamp: str) -> str:
+    from datetime import datetime, timezone
+    try:
+        t = datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return stamp
+    return t.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ---------------------------------------------------------------- refresh
+
+def fingerprint() -> str:
+    """Changes whenever anything nak shows could have changed: the repo's targets, profiles
+    and skills, nak's own config, the journal, and the agents' skills folders. Cheap (file
+    times and names only), for the TUI to poll."""
+    import hashlib
+    repo = paths.repo_root().resolve()
+    h = hashlib.sha256()
+
+    def add(p: Path):
+        try:
+            s = os.lstat(p)
+            h.update(f"{p}|{s.st_mtime_ns}|{s.st_size}\n".encode())
+        except OSError:
+            h.update(f"{p}|-\n".encode())
+
+    def walk(d: Path, depth: int):
+        add(d)
+        if depth and d.is_dir() and not d.is_symlink() and not os.path.isjunction(d):
+            try:
+                kids = sorted(d.iterdir())
+            except OSError:
+                return
+            for c in kids:
+                if not c.name.startswith(".") or c.name == ".nak-copy":
+                    walk(c, depth - 1)
+
+    add(repo / "targets.toml")
+    walk(repo / "profiles", 1)
+    for top in ("core", "agents", "vendor", "deprecated"):
+        walk(repo / top, 4)                 # deprecated/agents/<a>/<skill>/SKILL.md
+    walk(statemod.config_dir(), 1)
+    walk(planmod.journal_dir(), 1)
+    try:
+        for agent in statemod.load_agents(repo).values():
+            walk(agent.skills, 1)
+    except CoreError:
+        pass                                # broken targets.toml: its own time is in the hash
+    return h.hexdigest()
 
 
 # ---------------------------------------------------------------- run
