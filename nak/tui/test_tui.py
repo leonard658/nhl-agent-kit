@@ -170,7 +170,7 @@ def test_all_on_then_one_agent_off(world, fake_home):
 async def agent_only_cell(app, pilot):
     await goto(app, pilot, "cc-only", "codex")
     await pilot.press("space")
-    assert app.pending == {} and "claude-only" in status_text(app)
+    assert app.pending == {} and "only for claude" in status_text(app)
     await goto(app, pilot, "cc-only", ALL)
     await pilot.press("space")
     assert app.pending == {("cc-only", None): True}

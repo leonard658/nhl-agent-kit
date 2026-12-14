@@ -47,7 +47,7 @@ def list_skills(which: str | None = None) -> dict:
             continue
         if which is None and status == "deprecated":
             continue                                    # hidden unless asked for
-        rows.append({"name": s.name, "status": status, "source": s.source, "agent": s.agent,
+        rows.append({"name": s.name, "status": status, "source": s.source, "agent": s.scope,
                      "owner": s.owner, "active_for": active_for, "description": s.description,
                      "path": s.path.relative_to(st.repo).as_posix()})
     rows.sort(key=lambda r: r["name"])
@@ -141,7 +141,7 @@ def _toggle(text: str, name: str, on: bool, agent: str | None) -> tuple[str, dic
             raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
     skill = st.skills.get(name)
     if on and agent and not skill.available_to(agent):
-        raise CoreError("wrong_agent", f"'{name}' is a {skill.agent}-only skill")
+        raise CoreError("wrong_agent", f"'{name}' is only for {skill.scope}")
     targets = [a for a in ([agent] if agent else st.agents) if skill is None or skill.available_to(a)]
     if on and not targets:
         raise CoreError("wrong_agent", f"'{name}' can't be linked into any agent")
@@ -396,8 +396,8 @@ def _one_off(target: State, agent: str, with_: list[str], without: list[str]) ->
     if both:
         raise CoreError("with_and_without", f"both --with and --without name {', '.join(both)}")
     for n in with_:
-        if agent in target.agents and target.skills[n].agent not in (None, agent):
-            raise CoreError("wrong_agent", f"'{n}' is a {target.skills[n].agent}-only skill")
+        if agent in target.agents and not target.skills[n].available_to(agent):
+            raise CoreError("wrong_agent", f"'{n}' is only for {target.skills[n].scope}")
     if agent not in target.active:
         return target                                   # session.build says unknown_agent
     names = {s.name for s in target.active[agent]} | set(with_)

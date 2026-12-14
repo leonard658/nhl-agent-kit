@@ -297,7 +297,7 @@ class NakApp(App):
         if col not in (ALL, *self.state.agents):
             col = ALL
         if col != ALL and col not in agents:
-            self.say(f"{name} is a {s.agent}-only skill")
+            self.say(f"{name} is only for {s.scope}")
             return
         cur = self.pending_state if self.preview else self.state
         on_for = [a for a in agents if any(x.name == name for x in cur.active[a])]

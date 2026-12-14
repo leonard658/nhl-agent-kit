@@ -9,7 +9,7 @@
 Skill sources:
     core/<skill>/SKILL.md                  every agent
     agents/<agent>/<skill>/SKILL.md        that agent only
-    vendor/<owner>/<skill>/SKILL.md        every agent (skills.lock scoping comes later)
+    vendor/<owner>/<skill>/SKILL.md        every agent, or the `agents` list in skills.lock
     deprecated/{core,agents/<a>,vendor/<o>}/<skill>/   never active
 
 Active set for an agent = the selected profile, then the lines of the local
@@ -17,6 +17,7 @@ enabled file in order (later lines win), keeping only skills available to it.
 """
 from __future__ import annotations
 
+import dataclasses
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -61,9 +62,18 @@ class Skill:
     agent: str | None = None    # set for agents/<agent>/ skills
     owner: str | None = None    # set for vendor/<owner>/ skills
     deprecated: bool = False
+    only: tuple[str, ...] | None = None     # vendor skills: skills.lock `agents` scope
 
     def available_to(self, agent_id: str) -> bool:
-        return not self.deprecated and (self.agent is None or self.agent == agent_id)
+        return (not self.deprecated and (self.agent is None or self.agent == agent_id)
+                and (self.only is None or agent_id in self.only))
+
+    @property
+    def scope(self) -> str | None:
+        """Which agents can have it, for messages: "claude" or "claude, codex"; None = every agent."""
+        if self.agent:
+            return self.agent
+        return ", ".join(self.only) if self.only is not None else None
 
 
 @dataclass
@@ -254,6 +264,7 @@ def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tup
             continue
         found.setdefault(name, []).append(Skill(name, desc, d, source, agent, owner, deprecated))
 
+    scopes = _lock_scopes(repo, agent_ids, problems)
     live, retired = {}, {}
     for name, copies in sorted(found.items()):
         if len(copies) > 1:
@@ -262,8 +273,30 @@ def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tup
                                     f"skill name '{name}' is used more than once: {where}"))
             continue
         s = copies[0]
+        if s.source == "vendor" and name in scopes:
+            s = dataclasses.replace(s, only=scopes[name])
         (retired if s.deprecated else live)[name] = s
     return live, retired
+
+
+def _lock_scopes(repo: Path, agent_ids: set[str], problems: list[Problem]) -> dict[str, tuple[str, ...]]:
+    """skills.lock `agents` lists. A broken lock stops plans (the scope can't be known)."""
+    from nak.core import lock
+    try:
+        entries = lock.read(repo)
+    except CoreError as e:
+        problems.append(Problem("error", e.code, e.message, repo / lock.FILE))
+        return {}
+    out = {}
+    for name, e in entries.items():
+        if e.agents is None:
+            continue
+        unknown = [a for a in e.agents if a not in agent_ids]
+        if unknown:
+            problems.append(Problem("warning", "unknown_agent",
+                                    f"skills.lock [{name}] agents names {', '.join(unknown)}, not in targets.toml"))
+        out[name] = tuple(e.agents)
+    return out
 
 
 # ---------------------------------------------------------------- active set
@@ -341,7 +374,7 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
                 continue
             if not off and len(parts) == 2 and not skills[name].available_to(parts[1]):
                 problems.append(Problem("warning", "wrong_agent",
-                                        f"{where}: '{name}' is a {skills[name].agent}-only skill; not linked for {parts[1]}", ef))
+                                        f"{where}: '{name}' is only for {skills[name].scope}; not linked for {parts[1]}", ef))
             for a in targets:
                 (wanted[a].discard if off else wanted[a].add)(name)
 

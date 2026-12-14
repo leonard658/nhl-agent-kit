@@ -267,7 +267,7 @@ def test_agent_only_skill_enable_scope(nak, fake_repo, fake_home):
     add_skill(fake_repo, "agents/claude/cc-only")
     code, d = j(nak, "enable", "cc-only", "--agent", "codex")
     assert code == 1 and d["error"]["code"] == "wrong_agent"
-    assert d["error"]["message"] == "'cc-only' is a claude-only skill"
+    assert d["error"]["message"] == "'cc-only' is only for claude"
     code, d = j(nak, "enable", "cc-only")
     assert code == 0 and d["data"]["active"] == {"claude": True}
 
