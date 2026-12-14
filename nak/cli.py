@@ -239,20 +239,28 @@ def cmd_profile(args):
 
 def _session_text(d) -> str:
     parts = [f"+{n}" for n in d["add"]] + [f"-{n}" for n in d["remove"]]
-    return (f"{d['agent']} with profile {d['profile']}: "
+    who = (f"{d['base_profile']} --with {','.join(d['with']) or '-'} --without {','.join(d['without']) or '-'}"
+           if d.get("profile") == "custom" else f"profile {d['profile']}")
+    return (f"{d['agent']} with {who}: "
             + (" ".join(parts) if parts else "same skills as every session"))
+
+
+def _names(values) -> list[str]:
+    """--with a,b --with c -> [a, b, c]"""
+    return [n.strip() for v in (values or []) for n in v.split(",") if n.strip()]
 
 
 def cmd_run(args):
     import shlex
     from nak.core import ops
     extra = args.agent_args             # argparse already dropped the first --; a second one is the agent's
+    sets = {"with_": _names(args.with_), "without": _names(args.without)}
     if not args.dry_run and not args.json:
-        d = ops.run(args.agent, args.profile, extra, dry_run=True)        # check first, say what happens
+        d = ops.run(args.agent, args.profile, extra, dry_run=True, **sets)   # check first, say what happens
         for w in d["warnings"]:
             print(f"warning: {w}", file=sys.stderr)
         print(f"nak run: {_session_text(d)}", file=sys.stderr)
-    d = ops.run(args.agent, args.profile, extra, dry_run=args.dry_run)
+    d = ops.run(args.agent, args.profile, extra, dry_run=args.dry_run, **sets)
     if args.dry_run:
         if not args.json:
             for w in d["warnings"]:
@@ -306,6 +314,10 @@ COMMANDS = {
     "run":       ("Launch an agent with a profile for one session", lambda p: (
                     p.add_argument("agent"),
                     p.add_argument("--profile", help="default: this machine's profile"),
+                    p.add_argument("--with", dest="with_", action="append", metavar="SKILLS",
+                                   help="also give the session these skills (comma-separated)"),
+                    p.add_argument("--without", action="append", metavar="SKILLS",
+                                   help="leave these skills out of the session (comma-separated)"),
                     p.add_argument("--dry-run", action="store_true", help="show the command; start nothing, write nothing"),
                     p.add_argument("agent_args", nargs="*", metavar="-- ARGS", help="passed to the agent after --"))),
     "add":       ("Vendor a downloaded skill", lambda p: (p.add_argument("repo"), p.add_argument("--skill", required=True))),

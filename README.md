@@ -254,6 +254,7 @@ A profile is a named active set for the **main** session (`profiles/web.txt`, `p
 
 - `nak profile` lists the profiles and marks this machine's. `nak profile web` checks the profile loads without errors, saves the choice in `~/.config/nak/profile` and prints the plan; `nak apply` applies it. `nak undo` reverts the links, not the choice.
 - `nak run <agent> --profile web [-- agent args]` starts one session with the profile's skills, without touching the agent's skills folder. It compares the profile with what nak has linked now, and adds or hides the difference for that session only. It never falls back to switching the global set; an agent that can't do what the profile needs refuses.
+- `nak run <agent> --with a,b --without c` gives one session a one-off set: the profile's (or this machine's) set plus and minus those skills. It's shown as profile `custom`; the same rules apply.
 
 | Agent | Add a skill for one session | Hide a linked skill for one session |
 | --- | --- | --- |
@@ -639,7 +640,7 @@ nak/
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
 | `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
-| `nak run <agent> [--profile <name>] [--dry-run] [-- <agent args>]` | Launch an agent with a profile for that session only; returns the agent's exit code. `--dry-run` prints the command |
+| `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
 | `nak add <repo> --skill <path>` | Vendor a downloaded skill with a lock entry |
 | `nak outdated` | Vendor skills with upstream changes |
 | `nak update <skill>` | Diff + audit + test, then apply |

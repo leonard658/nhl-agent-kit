@@ -283,18 +283,53 @@ def set_profile(name: str) -> dict:
 
 # ---------------------------------------------------------------- run
 
+CUSTOM = "custom"
+
+
+def _one_off(target: State, agent: str, with_: list[str], without: list[str]) -> State:
+    """target with skills added (with_) and removed (without) for one session."""
+    import dataclasses
+    for n in [*with_, *without]:
+        if n in target.deprecated:
+            raise CoreError("deprecated_skill", f"'{n}' is deprecated; nak restore {n} first")
+        if n not in target.skills:
+            raise CoreError("unknown_skill", f"no skill named '{n}' (see nak list)")
+    both = sorted(set(with_) & set(without))
+    if both:
+        raise CoreError("with_and_without", f"both --with and --without name {', '.join(both)}")
+    for n in with_:
+        if agent in target.agents and target.skills[n].agent not in (None, agent):
+            raise CoreError("wrong_agent", f"'{n}' is a {target.skills[n].agent}-only skill")
+    if agent not in target.active:
+        return target                                   # session.build says unknown_agent
+    names = {s.name for s in target.active[agent]} | set(with_)
+    active = {**target.active,
+              agent: sorted((target.skills[n] for n in names - set(without)), key=lambda s: s.name)}
+    return dataclasses.replace(target, profile=CUSTOM, active=active)
+
+
 def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
-        dry_run: bool = False) -> dict:
+        dry_run: bool = False, with_: list[str] | None = None, without: list[str] | None = None) -> dict:
     """Start an agent with a profile's skill set for that session only (nak/core/session.py).
-    The agent's skills folder is never touched. dry_run: work out the command, write nothing."""
+    with_ / without: a one-off set, the profile's (or the machine's) set plus / minus these
+    skills; the session is then shown as profile "custom". The agent's skills folder is
+    never touched. dry_run: work out the command, write nothing."""
     from nak.core import session as sessmod
     extra = list(extra or [])
+    with_, without = list(with_ or []), list(without or [])
     now = load()
     if profile is not None:
         _check_profile(now, profile)
-    s = sessmod.build(now, load(profile=profile or now.profile), agent)
+    base = profile or now.profile
+    target = load(profile=base)
+    fix = None
+    if with_ or without:                                # a broken profile is refused by session.build
+        target = _one_off(target, agent, with_, without)
+        fix = "Drop them from --with / --without"
+    s = sessmod.build(now, target, agent, fix=fix)
     a = now.agents[agent]
-    out = {**s.to_dict(), "command": sessmod.display(a, s, extra), "dry_run": dry_run, "exit_code": None}
+    out = {**s.to_dict(), "base_profile": base, "with": with_, "without": without,
+           "command": sessmod.display(a, s, extra), "dry_run": dry_run, "exit_code": None}
     if dry_run:
         return out
     cmd = sessmod.command(a, s, extra)

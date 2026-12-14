@@ -72,8 +72,9 @@ def _present(agent: Agent, repo: Path) -> tuple[set[str], set[str]]:
     return owned, other
 
 
-def build(now: State, target: State, agent_id: str) -> Session:
-    """now: the machine's current state (what's linked); target: loaded with the session's profile."""
+def build(now: State, target: State, agent_id: str, fix: str | None = None) -> Session:
+    """now: the machine's current state (what's linked); target: loaded with the session's
+    profile (or a one-off set). fix: what to suggest when the agent can't do it."""
     if agent_id not in now.agents:
         raise CoreError("unknown_agent", f"no agent '{agent_id}' in targets.toml ({', '.join(now.agents)})")
     if target.errors:
@@ -89,9 +90,9 @@ def build(now: State, target: State, agent_id: str) -> Session:
         s.warnings.append(f"not added, something else with the same name is in {agent.skills}: {', '.join(clash)}")
 
     add_kind, remove_kind = agent.config.get("session_add"), agent.config.get("session_remove")
-    fix = ("This is the machine's profile, so nak plan / nak apply links them for every session"
-           if target.profile == now.profile else
-           f"Switch for every session with nak profile {target.profile}")
+    fix = fix or ("This is the machine's profile, so nak plan / nak apply links them for every session"
+                  if target.profile == now.profile else
+                  f"Switch for every session with nak profile {target.profile}")
     if s.add and add_kind not in ADD_KINDS:
         raise CoreError("session_unsupported",
                         f"{agent.name} can't add skills for one session (profile '{target.profile}' adds "
