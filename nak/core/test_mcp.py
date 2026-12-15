@@ -213,13 +213,45 @@ def test_plugins_installed_and_undone(fake_repo, fake_home, cli, nak):
     assert code == 0, out + err
     assert ["claude", "plugin", "marketplace", "add", "C:/somewhere/kit-market"] in cli.calls
     assert ["claude", "plugin", "install", "kit-plugin@kit-market"] in cli.calls
-    assert ["agy", "plugin", "install", "C:/somewhere/kit-plugin"] in cli.calls
+    assert not [c for c in cli.calls if c[0] == "agy"]          # agy can't be redirected: see below
     assert cli.calls.index(["claude", "plugin", "marketplace", "add", "C:/somewhere/kit-market"]) < \
         cli.calls.index(["claude", "plugin", "install", "kit-plugin@kit-market"])     # marketplace first
     assert json.loads(nak("plan", "--json")[1])["data"]["commands"] == []
     nak("undo")
     assert cli.calls[-1] == ["claude", "plugin", "marketplace", "remove", "kit-market"]   # reverse order
-    assert ["agy", "plugin", "uninstall", "kit-plugin"] in cli.calls
+    assert not [c for c in cli.calls if c[0] == "agy"]
+
+
+def test_agy_plugin_never_runs_with_nak_home(fake_repo, fake_home, cli, nak):
+    """`agy plugin install` ignores NAK_HOME and writes the real ~/.gemini (it once installed a
+    fixture plugin there during a live run), so with NAK_HOME set it's a conflict, never run."""
+    (fake_repo / "plugins.toml").write_text('[antigravity]\nplugins = ["C:/somewhere/kit-plugin"]\n')
+    code, body = j(nak, "plan")
+    assert body["data"]["commands"] == []
+    [c] = body["data"]["cmd_conflicts"]
+    assert (c["agent"], c["kind"], c["name"]) == ("antigravity", "plugin", "kit-plugin")
+    assert "can't be pointed at NAK_HOME" in c["message"]
+    code, out, err = nak("apply", "--yes")
+    assert code == 0, out + err
+    assert "can't be pointed at NAK_HOME" in out
+    assert cli.calls == []
+    assert not commands.owned_file().exists()                    # nothing recorded as added
+
+
+def test_a_command_that_would_reach_the_real_home_is_refused(fake_home, cli):
+    """The last guard, for anything that gets past the plan (an old journal entry, a new CLI)."""
+    for env in ({}, {"CODEX_HOME": str(fake_home.parent / "elsewhere")}):
+        with pytest.raises(commands.CommandError) as e:
+            commands._run_all([["agy", "plugin", "install", "x"]], env)
+        assert e.value.code == "real_home"
+    assert cli.calls == []
+    commands._run_all([["codex", "plugin", "add", "p@m"]], {"CODEX_HOME": str(fake_home / ".codex")})
+    assert cli.calls == [["codex", "plugin", "add", "p@m"]]
+
+
+def test_without_nak_home_every_command_may_run(monkeypatch):
+    monkeypatch.delenv("NAK_HOME")
+    assert commands.redirected({})
 
 
 @pytest.mark.parametrize("text,msg", [

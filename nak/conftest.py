@@ -17,6 +17,9 @@ REPO = Path(__file__).resolve().parents[1]
 REAL_HOME = Path.home()
 REAL_ENV = dict(os.environ)          # captured before any test changes it; live tests use it
 GUARDED_KEYS = ("skills", "agents", "settings", "hooks", "mcp", "instructions")
+# Real paths an agent's own CLI writes that no targets.toml key names: `agy plugin install`
+# ignores NAK_HOME (nak never runs it with NAK_HOME set; this catches it if that ever breaks).
+GUARD_EXTRA = (".gemini/config/plugins", ".gemini/config/import_manifest.json")
 # Subfolders the agents rewrite on their own during live runs, which nak never touches.
 # ~/.claude/skills/synced: Claude Code's sync of skills from the claude.ai account.
 GUARD_IGNORE = {REAL_HOME / ".claude" / "skills" / "synced"}
@@ -30,6 +33,7 @@ def _real_agent_paths() -> list[Path]:
             v = t.get(key, "")
             if v.startswith("~/"):
                 paths.add(REAL_HOME / v[2:])
+    paths.update(REAL_HOME / p for p in GUARD_EXTRA)
     return sorted(paths)
 
 

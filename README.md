@@ -629,7 +629,7 @@ plugins      = ["kit-plugin@kit-market"]
 plugins      = ["a plugin folder, URL or plugin@marketplace"]
 ```
 
-Marketplaces are added before plugins and removed after them. Checked live with a local fixture marketplace: Claude Code's session listed the plugin's skill after `nak apply` and not after `nak undo`, and so did Codex. Antigravity's `agy plugin install` writes only into the real `~/.gemini/config/plugins/`, so it's covered by fast tests and the real-home check, not a scratch run.
+Marketplaces are added before plugins and removed after them. Checked live with a local fixture marketplace: Claude Code's session listed the plugin's skill after `nak apply` and not after `nak undo`, and so did Codex. Antigravity's `agy plugin install` writes only into the real `~/.gemini/config/plugins/` (it ignores `NAK_HOME`), so with `NAK_HOME` / `--home` set nak never runs it: the plan lists each Antigravity plugin as a skipped conflict. The same rule covers every command step: under `NAK_HOME` a command runs only if its environment points the agent's CLI inside that home. (A live test once applied the real repo with a fixture `plugins.toml` in the working tree, and `agy` installed the fixture plugin into the real home.)
 
 Rules: each capability comes from one place (`nak doctor` flags plugin skills that share a name with one of my skills), and if I only want a plugin's skills or server, I take those portable parts instead of the plugin.
 
@@ -886,7 +886,7 @@ What's built but not yet shown to work end to end, as of 2026-12-14. Each item s
 
 - **The real-home check for phases 4–8.** Every live proof ran in scratch homes. Applying `builtins.toml`, roles, hooks, permissions, instructions, MCP and plugins into the real `~/.claude`, `~/.codex` and `~/.gemini`, proving them there and undoing, waits for my approval of its plan.
 - **Antigravity's user-scope paths.** Its roles, hooks, MCP servers and instructions were proven in project scope (`.agents/`, project `GEMINI.md`), because Antigravity ignores `GEMINI_HOME`. The user-scope files nak writes (`~/.gemini/config/agents/`, `hooks.json`, `mcp_config.json`, `~/.gemini/GEMINI.md`) come from its docs and phase 1, not from a phase 4–8 run. The real-home check closes it.
-- **Antigravity plugins.** `agy plugin install` only writes the real home, so it ran in fast tests (a fake CLI) only. Its MCP call was proven attempted, not completed: headless Antigravity refused the call on permission grounds.
+- **Antigravity plugins.** `agy plugin install` only writes the real home, so nak never runs it with `NAK_HOME` set; the command shape is checked in fast tests only, and the real-home check is its first real run. Its MCP call was proven attempted, not completed: headless Antigravity refused the call on permission grounds.
 - **`nak add` / `nak update` against a real remote.** Proven with local git repos as upstreams; a GitHub clone hasn't run. `nak update`'s test step ran with a stand-in in the fast tests; `nak test` itself is proven live.
 - **nak's own hooks inside an agent.** `log-skill-use` and `session-check` are tested through the runner, not in a live agent session.
 - **`nak run` with a profile's `tools` or `mcp`.** The flags were proven live in spikes and the commands in fast tests (`--dry-run`); no session has been started with them through `nak run`.

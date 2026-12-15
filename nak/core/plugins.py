@@ -18,7 +18,8 @@ targets.toml `plugins` per agent names its CLI's dialect:
                    (present: config.toml [marketplaces] / [plugins])
     "agy-cli"      agy plugin install|uninstall (present: ~/.gemini/config/plugins/<name>/)
 
-Each is a command step (nak/core/commands.py): nak removes only what it added.
+Each is a command step (nak/core/commands.py): nak removes only what it added. `agy plugin`
+can't be pointed at NAK_HOME, so with NAK_HOME set its steps are conflicts and never run.
 """
 from __future__ import annotations
 
