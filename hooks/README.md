@@ -25,6 +25,14 @@ no-force-push:
 
 Neutral events: `before-shell`, `after-edit`, `session-start`, `stop`, `skill-loaded` (Claude Code only). The agent's own names for each are in `targets.toml` (`hook_events`).
 
+## Adding a hook
+
+```
+nak new hook no-env --event before-shell --about "Blocks commands that read .env"
+```
+
+writes `no-env.py` from a template and adds its `hooks.yaml` entry with `enabled: false`, then prints the script's audit. Write the check, try it with `nak hook no-env --agent claude --event before-shell --sample` (exit 2 = it would block), turn it on with `nak enable --hook no-env`, and `nak plan` / `nak apply`. `nak disable --hook <name>` turns one off. nak edits `hooks.yaml` as text (comments kept); an entry written on one line (`name: {…}`) has to be toggled by hand.
+
 ## How nak uses it
 
 `nak` reads only `hooks.yaml` and writes each agent's hook config from it: `~/.claude/settings.json` (Claude Code), `~/.codex/hooks.json` (Codex), `~/.gemini/config/hooks.json` (Antigravity, as `nak-<hook>` entries). It merges only its own entries and backs up each file first. Every entry runs `nak hook`, which gives the script one neutral JSON object on stdin: `agent`, `event`, `tool`, `command`, `path`, `skill`, `cwd`, and the agent's own payload as `raw`.

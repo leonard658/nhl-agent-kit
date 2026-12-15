@@ -387,6 +387,8 @@ session-check:
   script: session-check.sh
 ```
 
+**Adding one:** `nak new hook <name> --event <event>` writes `hooks/<name>.py` (or `--lang sh`) from a template that reads the neutral JSON below, adds its `hooks.yaml` entry with `enabled: false` and prints the script's audit. Write the check, try it with `nak hook <name> --agent claude --event <event> --sample`, then `nak enable --hook <name>`, `nak plan` and `nak apply`. `nak disable --hook <name>` turns one off again. nak edits `hooks.yaml` as text, so comments survive, and puts the file back if the result wouldn't load.
+
 `nak` writes each agent's hook config from `hooks/hooks.yaml`, and every entry calls the same runner: `<nak's python> -m nak --repo <repo> hook <name> --agent <id> --event <event>`. The runner turns the agent's payload into one neutral JSON object on the script's stdin (`agent`, `event`, `tool`, `command`, `path`, `skill`, `cwd`, `raw`), runs the script (`.py` with nak's Python, `.sh` with bash), and turns the result into that agent's convention:
 
 | Script | Claude Code, Codex | Antigravity |
@@ -592,7 +594,7 @@ Keep it short. Anything that can be enforced by a hook, a type, a lint or a test
 
 ## MCP servers and plugins
 
-**MCP servers** are defined once in `mcp.yaml` and written into each agent's config:
+**MCP servers** are defined once in `mcp.yaml` and written into each agent's config. `nak new mcp <name> --url …` (or `--command … --arg …`, or `--script <file in mcp/>`) adds an entry without hand-editing; `nak disable --mcp <name>` / `nak enable --mcp <name>` turn one off and on:
 
 ```yaml
 github:
@@ -721,11 +723,13 @@ nak/
 | `nak show <skill>` | Print a skill's `SKILL.md` |
 | `nak guide [<skill> [<topic>]]` | Print a skill nak ships (`nak/skills/`) or one of its topics; with no name, list them |
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
-| `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
+| `nak enable` / `nak disable <skill> [--agent X]` | Change the active set. `--hook <name>` / `--mcp <name>` instead turn a `hooks.yaml` / `mcp.yaml` entry on or off (its `enabled` key, comments kept) |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
 | `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
 | `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
 | `nak new skill <name> [--agent a] [--description …]` | Scaffold `core/<name>/` (or `agents/<a>/<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
+| `nak new hook <name> --event E [--lang py\|sh] [--match agent=M] [--agents a,b] [--timeout N] [--about …]` | Scaffold `hooks/<name>.py\|.sh` from a template and add its `hooks.yaml` entry, **off**; prints the script's audit; commits nothing |
+| `nak new mcp <name> (--url U \| --command C [--arg A …] \| --script S) [--token-env V] [--env-var V …] [--tools a,b] [--approve] [--agents a,b]` | Add an `mcp.yaml` entry, checked by the same loader as `nak plan` (secret values refused); commits nothing |
 | `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
 | `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
 | `nak patch <skill> [--save \| --discard \| --remove] [--yes]` | Edit a vendor skill as a patch: copy to edit, then save it as `patches/<skill>.patch` and commit (no push) |
@@ -734,7 +738,7 @@ nak/
 | `nak test <skill> [--agent X]` | Run the skill's `tests.yaml` in each signed-in agent; exits 1 if a case fails |
 | `nak deprecate <skill> --reason … [--replaced-by s]` / `nak deprecate --agent <name>` | Retire a skill or an agent |
 | `nak restore <skill>` / `nak restore --agent <name>` | Bring it back |
-| `nak hook <name> --agent <id> --event <event>` | Run one hook from `hooks/hooks.yaml`; what agents' hook configs call (not for people) |
+| `nak hook <name> --agent <id> --event <event> [--sample]` | Run one hook from `hooks/hooks.yaml`; what agents' hook configs call. `--sample` feeds it a made-up payload in that agent's shape, to try a hook by hand |
 | `nak doctor [--quick \| --ci]` | Health checks |
 
 Every command takes `--json`, `--home <dir>` (use that folder as `~`; same as `NAK_HOME`) and `--repo <dir>` (same as `NAK_REPO`).

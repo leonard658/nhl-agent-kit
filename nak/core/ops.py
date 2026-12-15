@@ -554,6 +554,44 @@ def new_skill(name: str, agent: str | None = None, description: str | None = Non
     return author.new_skill(load(), name, agent, description)
 
 
+def new_hook(name: str, event: str, lang: str = "py", match: dict | None = None, agents: list[str] | None = None,
+             timeout: int | None = None, about: str | None = None) -> dict:
+    """hooks/<name>.py|.sh from a template + a hooks.yaml entry, off; commits nothing."""
+    from nak.core import author
+    return author.new_hook(load(), name, event, lang, match, agents, timeout, about)
+
+
+def new_mcp(name: str, **kw) -> dict:
+    """A new mcp.yaml entry (url, command + args, or script in mcp/); commits nothing."""
+    from nak.core import author
+    return author.new_mcp(load(), name, **kw)
+
+
+def set_entry_enabled(kind: str, name: str, on: bool) -> dict:
+    """Turn a hooks.yaml ("hook") or mcp.yaml ("mcp") entry on or off; then plan / apply."""
+    from nak.core import author
+    return author.set_entry_enabled(load(), kind, name, on)
+
+
+def sample_hook_input(agent: str, event: str) -> str:
+    """A made-up payload in the agent's own shape, for trying a hook by hand
+    (nak hook <name> --agent X --event Y --sample)."""
+    import json
+    cwd = os.getcwd()
+    if agent == "antigravity":
+        calls = {"before-shell": {"name": "run_command", "args": {"CommandLine": "echo nak-sample"}},
+                 "after-edit": {"name": "write_to_file", "args": {"TargetFile": os.path.join(cwd, "sample.txt")}}}
+        raw = {"toolCall": calls[event]} if event in calls else {}
+    else:
+        tool = {"before-shell": ("Bash", {"command": "echo nak-sample"}),
+                "after-edit": ("Edit", {"file_path": os.path.join(cwd, "sample.txt")}),
+                "skill-loaded": ("Skill", {"skill": "kit-canary"})}.get(event)
+        raw = {"tool_name": tool[0], "tool_input": tool[1]} if tool else {}
+    raw["cwd"] = cwd
+    raw["hook_event_name"] = event
+    return json.dumps(raw)
+
+
 def outdated() -> dict:
     from nak.core import vendor
     return {"skills": vendor.outdated(load())}

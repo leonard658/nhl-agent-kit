@@ -27,7 +27,8 @@ nak/
 │   ├── mcp.py        # mcp.yaml -> each agent's MCP config; per-session servers
 │   ├── plugins.py    # plugins.toml -> each agent's plugin commands
 │   ├── bundled.py    # skills nak ships (nak/skills/): list, show, guide, reserved names
-│   └── author.py     # nak new: scaffolds for skills, hooks and MCP servers (commit nothing)
+│   ├── author.py     # nak new: scaffolds for skills, hooks and MCP servers (commit nothing)
+│   └── yamltext.py   # text edits to hooks.yaml / mcp.yaml that keep comments; checked, rolled back on error
 ├── skills/           # skills nak ships; package data, never linked (see bundled.py)
 ├── cli.py            # argparse → core.ops
 ├── liveproof.py      # how a skill is proven loaded from each agent's event stream

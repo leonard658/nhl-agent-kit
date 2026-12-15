@@ -261,6 +261,21 @@ def cmd_undo(args):
 
 def _toggle(args, on: bool):
     from nak.core import ops
+    given = [k for k in ("skill", "hook", "mcp") if getattr(args, k, None)]
+    if len(given) != 1:
+        raise NakError("bad_usage", "name one skill, or one --hook or --mcp", EXIT_USAGE)
+    if given[0] != "skill":
+        if args.agent:
+            raise NakError("bad_usage", f"--agent is for skills; a {given[0]}'s agents are set in its yaml entry", EXIT_USAGE)
+        kind = given[0]
+        name = getattr(args, kind)
+        d = ops.set_entry_enabled(kind, name, on)
+        word = "on" if on else "off"
+        if d["changed"]:
+            text = f"{kind} {name} is now {word} in {d['file']}. Run nak plan, then nak apply, and commit {d['file']}."
+        else:
+            text = f"{kind} {name} was already {word}; nothing to change."
+        return Result(d, text)
     d = ops.set_enabled(args.skill, on, args.agent)
     where = f" for {args.agent}" if args.agent else ""
     word = "on" if on else "off"
@@ -500,7 +515,36 @@ def cmd_new(args):
                  "nak plan, then nak apply", "commit it"]
         text = [f"created {d['path']}/ (SKILL.md, tests.yaml)"] + [f"  {i}. {t}" for i, t in enumerate(steps, 1)]
         return Result(d, "\n".join(text))
+    if args.kind == "hook":
+        match = {}
+        for m in args.match or []:
+            agent, sep, matcher = m.partition("=")
+            if not sep or not agent or not matcher:
+                raise NakError("bad_usage", f"--match is agent=Matcher, e.g. antigravity=run_command (got '{m}')", EXIT_USAGE)
+            match[agent] = matcher
+        d = ops.new_hook(args.name, args.event, args.lang, match or None, _csv(args.agents), args.timeout, args.about)
+        steps = [f"write the check in {d['script']}",
+                 f"try it: nak hook {d['name']} --agent claude --event {d['event']} --sample",
+                 f"turn it on: nak enable --hook {d['name']}", "nak plan, then nak apply", "commit both files"]
+        report = {"skill": d["name"], "path": d["script"], "findings": d["findings"], "counts": d["counts"],
+                  "blocked": d["counts"]["block"] > 0}
+        text = [f"created {d['script']} and its hooks.yaml entry (off)"] + \
+               [f"  {i}. {t}" for i, t in enumerate(steps, 1)] + ["", audit_text([report])]
+        return Result(d, "\n".join(text))
+    if args.kind == "mcp":
+        d = ops.new_mcp(args.name, url=args.url, command=args.server_command, args=args.arg, script=args.script,
+                        token_env=args.token_env, env_vars=args.env_var, tools=_csv(args.tools),
+                        approve=args.approve, agents=_csv(args.agents), about=args.about)
+        steps = ["nak plan shows where it goes in each agent; then nak apply",
+                 "sign in where the server needs it (nak doctor lists them)", "commit mcp.yaml",
+                 f"to turn it off: nak disable --mcp {d['name']}"]
+        return Result(d, "\n".join([f"added {d['name']} to mcp.yaml"] + [f"  {i}. {t}" for i, t in enumerate(steps, 1)]))
     raise NakError("bad_usage", f"unknown kind '{args.kind}'", EXIT_USAGE)
+
+
+def _csv(values) -> list[str] | None:
+    out = [x.strip() for v in values or [] for x in v.split(",") if x.strip()]
+    return out or None
 
 
 def cmd_outdated(args):
@@ -548,7 +592,12 @@ def cmd_restore(args):
 def cmd_hook(args):
     """What every agent's hook config calls. Never raises: a broken hook must not break the agent."""
     from nak.core import hooks, paths, state
-    stdin_text = sys.stdin.read() if not sys.stdin.isatty() else ""
+    if getattr(args, "sample", False):
+        from nak.core import ops
+        stdin_text = ops.sample_hook_input(args.agent, args.event)
+        print(f"nak hook {args.name}: sample input {stdin_text}", file=sys.stderr)
+    else:
+        stdin_text = sys.stdin.read() if not sys.stdin.isatty() else ""
     repo = paths.repo_root()
     try:
         cfg = state.load_agents(repo).get(args.agent)
@@ -610,6 +659,13 @@ def _yes(p):
     p.add_argument("--yes", "-y", action="store_true", help="apply without asking")
 
 
+def _toggle_args(p):
+    p.add_argument("skill", nargs="?")
+    p.add_argument("--agent", help="only this agent (skills)")
+    p.add_argument("--hook", metavar="NAME", help="a hooks.yaml entry instead of a skill")
+    p.add_argument("--mcp", metavar="NAME", help="an mcp.yaml server instead of a skill")
+
+
 def _new_args(p):
     kinds = p.add_subparsers(dest="kind", required=True, metavar="KIND")
     sk = kinds.add_parser("skill", help="core/<name>/ (or agents/<agent>/<name>/) with SKILL.md and tests.yaml",
@@ -617,6 +673,29 @@ def _new_args(p):
     sk.add_argument("name")
     sk.add_argument("--agent", help="a skill only this agent can use (name needs its prefix, e.g. cc-)")
     sk.add_argument("--description", help="one line: what it does, then when to use it")
+    from nak.core.hooks import EVENTS
+    hk = kinds.add_parser("hook", help="hooks/<name>.py|.sh from a template and a hooks.yaml entry (off)",
+                          parents=[common_options(True)])
+    hk.add_argument("name")
+    hk.add_argument("--event", required=True, choices=EVENTS)
+    hk.add_argument("--lang", choices=("py", "sh"), default="py", help="py runs with nak's Python, sh with bash")
+    hk.add_argument("--match", action="append", metavar="AGENT=MATCHER", help="the agent's own matcher instead of the event's")
+    hk.add_argument("--agents", action="append", metavar="AGENTS", help="only these agents (comma-separated)")
+    hk.add_argument("--timeout", type=int, metavar="SECONDS")
+    hk.add_argument("--about", help="one line for the script's header: what it enforces")
+    mc = kinds.add_parser("mcp", help="a new mcp.yaml entry", parents=[common_options(True)])
+    mc.add_argument("name")
+    how = mc.add_mutually_exclusive_group(required=True)
+    how.add_argument("--url", help="a remote (HTTP) server")
+    how.add_argument("--command", dest="server_command", help="a local server started with this command")
+    how.add_argument("--script", help="a server script in mcp/, run with nak's Python")
+    mc.add_argument("--arg", action="append", metavar="ARG", help="an argument for --command or --script (repeat)")
+    mc.add_argument("--token-env", metavar="VAR", help="the env var NAME holding a bearer token (--url only)")
+    mc.add_argument("--env-var", action="append", metavar="VAR", help="an env var NAME passed through (repeat)")
+    mc.add_argument("--tools", action="append", metavar="TOOLS", help="only these tools, where the agent can (comma-separated)")
+    mc.add_argument("--approve", action="store_true", help="its tools run without asking, where the agent allows")
+    mc.add_argument("--agents", action="append", metavar="AGENTS", help="only these agents (comma-separated)")
+    mc.add_argument("--about", help="a comment for its mcp.yaml line")
 
 
 PRUNE_HELP = "also remove links left in folders of agents dropped from targets.toml"
@@ -636,8 +715,8 @@ COMMANDS = {
                     p.add_argument("skill", nargs="?", help="nak-author or skill-scout; none lists them"),
                     p.add_argument("topic", nargs="?", help="one of the skill's references, e.g. hook"))),
     "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
-    "enable":    ("Add a skill to the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
-    "disable":   ("Remove a skill from the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
+    "enable":    ("Add a skill to the active set (or turn on a --hook / --mcp)", lambda p: _toggle_args(p)),
+    "disable":   ("Remove a skill from the active set (or turn off a --hook / --mcp)", lambda p: _toggle_args(p)),
     "profile":   ("Show profiles, or switch this machine's active set", lambda p: p.add_argument("name", nargs="?")),
     "run":       ("Launch an agent with a profile for one session", lambda p: (
                     p.add_argument("agent"),
@@ -679,7 +758,8 @@ COMMANDS = {
                     p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="bring back a retired agent"))),
     "hook":      ("Run a hook (what agents' hook configs call)", lambda p: (
                     p.add_argument("name"), p.add_argument("--agent", required=True),
-                    p.add_argument("--event", required=True))),
+                    p.add_argument("--event", required=True),
+                    p.add_argument("--sample", action="store_true", help="feed it a made-up payload instead of stdin"))),
     "doctor":    ("Health checks", lambda p: (
                     g := p.add_mutually_exclusive_group(),
                     g.add_argument("--quick", action="store_true"), g.add_argument("--ci", action="store_true"))),
