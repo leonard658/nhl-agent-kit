@@ -112,9 +112,8 @@ def test_claude_control_without_nak_run(project):
 def codex_env(project, tmp_path):
     p, env = project
     require_signed_in("codex", env)
-    home = liveproof.codex_home(Path(REAL_HOME) / ".codex", tmp_path / "codex-home")
-    yield p, {**env, "CODEX_HOME": str(home)}
-    shutil.rmtree(home, ignore_errors=True)                           # holds a copy of the sign-in
+    with liveproof.codex_home(Path(REAL_HOME) / ".codex") as home:
+        yield p, {**env, "CODEX_HOME": str(home)}
 
 
 @pytest.mark.live

@@ -110,8 +110,8 @@ def test_codex_system_skill_off(tmp_path, real_env):
     project.mkdir()
     shutil.copy(Path(REAL_HOME) / ".codex" / "auth.json", cx / "auth.json")
     config = cx / "config.toml"
-    config.write_text(liveproof.unelevated('model = "gpt-5.6-luna"\n\n[tui]\nnotifications = false\n'),
-                      encoding="utf-8")
+    config.write_text('model = "gpt-5.6-luna"\n\n[tui]\nnotifications = false\n', encoding="utf-8")
+    # only `codex debug prompt-input` runs here (no commands), so no sandbox is set up
     before = config.read_bytes()
     env = {**env, "CODEX_HOME": str(cx)}
     repo = scratch_repo(tmp_path, f'[codex]\ndisable = ["{CODEX_SKILL}"]\n')
@@ -120,7 +120,7 @@ def test_codex_system_skill_off(tmp_path, real_env):
         assert CODEX_SKILL in control
         nak(home, repo, "apply", "--yes")
         t = tomllib.loads(config.read_text(encoding="utf-8"))
-        assert t["model"] == "gpt-5.6-luna" and t["tui"] == {"notifications": False} and t["windows"]["sandbox"] == "unelevated"
+        assert t["model"] == "gpt-5.6-luna" and t["tui"] == {"notifications": False}
         after = codex_skills(project, env)
         assert CODEX_SKILL not in after and set(control) - {CODEX_SKILL} == set(after)
         nak(home, repo, "undo")

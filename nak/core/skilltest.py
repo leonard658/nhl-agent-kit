@@ -16,8 +16,9 @@ which must not trigger. If the skill is installed for real in the agent's user f
 the control can't tell anything and is skipped with a note.
 
 No tool call may name the repo: the reply could then come from the agent reading the
-repo itself. The scratch project, and Codex's scratch CODEX_HOME (which holds a copy
-of the sign-in), are deleted afterwards. Event streams are kept under
+repo itself. The scratch project is deleted afterwards. Codex runs in one shared test
+home, ~/.nak-test/codex-home (liveproof.codex_home: its Windows sandbox is set up once,
+not once per run), whose sign-in copy is removed after each run. Event streams are kept under
 ~/.local/state/nak/tests/<skill>/<when>/ for a look afterwards.
 """
 from __future__ import annotations
@@ -101,12 +102,9 @@ def _evidence(agent_id: str, prompt: str, project: Path, env: dict, skill: str, 
     if agent_id == "antigravity":
         return liveproof.antigravity(prompt, project, env, skill_md)
     if agent_id == "codex":
-        home = liveproof.codex_home(codex_auth, project.parent / "codex-home")
-        try:
+        with liveproof.codex_home(codex_auth) as home:      # shared test home; sign-in copy removed after
             return liveproof.codex(prompt, project, {**env, "CODEX_HOME": str(home)}, skill_md,
                                    project / folder_rel, skill=skill)
-        finally:
-            shutil.rmtree(home, ignore_errors=True)         # holds a copy of the sign-in
     raise liveproof.AgentMissing(f"nak test has no runner for {agent_id}")
 
 

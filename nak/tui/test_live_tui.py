@@ -81,12 +81,9 @@ def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
         elif agent == "antigravity":
             ev = liveproof.antigravity(PROMPT, project, env, skill_md)
         else:
-            home = liveproof.codex_home(Path(REAL_HOME) / ".codex", tmp_path / "codex-home")
-            try:
+            with liveproof.codex_home(Path(REAL_HOME) / ".codex") as home:
                 ev = liveproof.codex(PROMPT, project, {**env, "CODEX_HOME": str(home)}, skill_md, project / FOLDER[agent],
                                      skill=SKILL)
-            finally:
-                shutil.rmtree(home, ignore_errors=True)
     except liveproof.AgentMissing as e:
         pytest.skip(str(e))
     detail = f"reply={ev.reply[:200]!r} tools={ev.tool_calls} error={ev.error}"

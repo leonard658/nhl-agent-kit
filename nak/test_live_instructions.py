@@ -66,15 +66,14 @@ def test_global_instructions_followed(agent, on, tmp_path, real_env):
                                capture_output=True, text=True, encoding="utf-8", timeout=300)
             reply = r.stdout
         elif agent == "codex":
-            (home / ".codex").mkdir()
-            liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")
-            apply(home, scratch_repo(tmp_path, text))
-            assert (home / ".codex" / "AGENTS.md").exists() == on
-            r = subprocess.run([shutil.which("codex", path=env.get("PATH")), "exec", "--skip-git-repo-check", "-s",
-                                "read-only", "-m", liveproof.CODEX_MODEL, PROMPT], cwd=project,
-                               env={**env, "CODEX_HOME": str(home / ".codex")}, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, encoding="utf-8", timeout=300)
-            reply = r.stdout
+            with liveproof.codex_home(Path(REAL_HOME) / ".codex", link=home / ".codex") as cx:
+                apply(home, scratch_repo(tmp_path, text))
+                assert (home / ".codex" / "AGENTS.md").exists() == on
+                r = subprocess.run([shutil.which("codex", path=env.get("PATH")), "exec", "--skip-git-repo-check",
+                                    "-s", "read-only", "-m", liveproof.CODEX_MODEL, PROMPT], cwd=project,
+                                   env={**env, "CODEX_HOME": str(cx)}, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, encoding="utf-8", timeout=300)
+                reply = r.stdout
         else:
             apply(project, scratch_repo(tmp_path, text, antigravity_project=True))
             for p in (".claude", ".codex", ".gemini", ".config", ".local", ".agents"):

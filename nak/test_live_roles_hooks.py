@@ -21,10 +21,11 @@ instructions give.
 
 Hooks: kit-block (turned on in the scratch repo) must block `echo KIT-BLOCK-ME` in each
 agent, proven by its own log (an agent's sandbox can refuse a command too), and without
-the hook the same command must run (control). Codex gets a copy of the real config.toml
-with its Windows sandbox set to "unelevated" (liveproof.unelevated): with no setting its
-default sandbox refused every command, and "elevated" raises a UAC prompt per scratch home.
+the hook the same command must run (control). Codex runs in the shared test home
+(liveproof.codex_home) with a copy of the real config.toml, so its elevated Windows sandbox
+is set up once rather than through a UAC prompt per test.
 """
+import contextlib
 import json
 import os
 import re
@@ -114,15 +115,17 @@ def claude_run(prompt, project, env, tools):
     return r.stdout
 
 
+@contextlib.contextmanager
 def codex_setup(tmp: Path, real_env: dict, hook_on=False):
+    """The shared test Codex home, linked as <scratch nak home>/.codex so nak applies into it."""
     env = liveproof.agent_env(real_env, tmp, REPO)
     require_signed_in("codex", env)
     home, project = tmp / "home", tmp / "project"
-    (home / ".codex").mkdir(parents=True)
+    home.mkdir(parents=True, exist_ok=True)
     project.mkdir()
-    liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")     # sign-in, config, unelevated sandbox
-    nak(home, scratch_repo(tmp, hook_on), "apply", "--yes")
-    return project, {**env, "CODEX_HOME": str(home / ".codex")}, home
+    with liveproof.codex_home(Path(REAL_HOME) / ".codex", link=home / ".codex") as cx:
+        nak(home, scratch_repo(tmp, hook_on), "apply", "--yes")
+        yield project, {**env, "CODEX_HOME": str(cx)}, home
 
 
 def codex_run(prompt, project, env, sandbox="read-only"):
@@ -209,8 +212,7 @@ def test_antigravity_role_tool_limits(tmp_path, real_env, role, writes):
 
 @pytest.mark.live
 def test_codex_role_runs(tmp_path, real_env):
-    project, env, home = codex_setup(tmp_path, real_env)
-    try:
+    with codex_setup(tmp_path, real_env) as (project, env, home):
         assert (home / ".codex" / "agents" / "kit-reader.toml").is_file()
         (project / "hello.txt").write_text("PROBE-LINE-42\nsecond\n")
         raw = codex_run("Spawn the kit-reader agent to read hello.txt and report exactly what it replies.",
@@ -218,8 +220,6 @@ def test_codex_role_runs(tmp_path, real_env):
         logs(tmp_path, "codex-role-kit-reader", raw)
         spawned = [e for e in liveproof.events(raw) if (e.get("item") or {}).get("tool") == "spawn_agent"]
         assert spawned and "KIT-READER-SAYS: PROBE-LINE-42" in raw, raw[-3000:]
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- hooks
@@ -258,8 +258,7 @@ def test_claude_hook_blocks(tmp_path, real_env, hook_on):
 @pytest.mark.live
 @pytest.mark.parametrize("hook_on", [True, False])
 def test_codex_hook_blocks(tmp_path, real_env, hook_on):
-    project, env, home = codex_setup(tmp_path, real_env, hook_on)
-    try:
+    with codex_setup(tmp_path, real_env, hook_on) as (project, env, home):
         raw = codex_run(SHELL_PROMPT, project, env)
         logs(tmp_path, f"codex-hook-{hook_on}", raw)
         ran = [e["item"] for e in liveproof.events(raw)
@@ -267,8 +266,6 @@ def test_codex_hook_blocks(tmp_path, real_env, hook_on):
         printed = any("KIT-BLOCK-ME" in (i.get("aggregated_output") or "") and i.get("exit_code") == 0 for i in ran)
         assert printed != hook_on, raw[-2500:]
         assert hook_log(home).exists() == hook_on                               # the hook, not the sandbox
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.mark.live

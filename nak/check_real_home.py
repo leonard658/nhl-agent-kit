@@ -87,8 +87,8 @@ def prove(agent_id: str, folder: Path, cwd: Path, repo: Path, installed: bool, c
         elif agent_id == "antigravity":
             ev = liveproof.antigravity(PROMPT, cwd, env, skill_md)
         elif agent_id == "codex":
-            scratch = liveproof.codex_home(paths.home() / ".codex", Path(tempfile.mkdtemp(prefix="nak-codex-home-")))
-            ev = liveproof.codex(PROMPT, cwd, {**env, "CODEX_HOME": str(scratch)}, skill_md, folder)
+            with liveproof.codex_home(paths.home() / ".codex") as scratch:
+                ev = liveproof.codex(PROMPT, cwd, {**env, "CODEX_HOME": str(scratch)}, skill_md, folder)
         else:
             check.note(f"{agent_id}: no live proof written for this agent yet; skipped")
             return False

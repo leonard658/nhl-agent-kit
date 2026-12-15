@@ -1,4 +1,5 @@
 """nak-check-real-home's logic in a fake home, with stand-in agents (no real agent runs)."""
+import contextlib
 import os
 from pathlib import Path
 
@@ -33,7 +34,7 @@ def agents_world(fake_repo, fake_home, monkeypatch):
     monkeypatch.setattr(liveproof, "claude", answer("claude"))
     monkeypatch.setattr(liveproof, "antigravity", answer("antigravity"))
     monkeypatch.setattr(liveproof, "codex", answer("codex"))
-    monkeypatch.setattr(liveproof, "codex_home", lambda real, scratch: scratch)
+    monkeypatch.setattr(liveproof, "codex_home", lambda real, **k: contextlib.nullcontext(real))
     return signed
 
 

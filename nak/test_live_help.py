@@ -129,14 +129,11 @@ def run_agent(agent: str, prompt: str, project: Path, env: dict, with_help: bool
             return liveproof.claude(prompt, project, env, skill="help", tools="Skill,Bash", allowed=CLAUDE_ALLOWED)
         if agent == "antigravity":
             return liveproof.antigravity(prompt, project, env, help_md)
-        home = liveproof.codex_home(Path(REAL_HOME) / ".codex", project.parent / "codex-home")
-        try:
+        with liveproof.codex_home(Path(REAL_HOME) / ".codex") as home:
             env = {**env, "CODEX_HOME": str(home)}
             if not with_help and liveproof.codex_listed(prompt, project, env, "help"):
                 pytest.skip("help is installed for real in ~/.agents/skills; the control can't run")
             return liveproof.codex(prompt, project, env, help_md, project / FOLDER[agent], skill="help")
-        finally:
-            shutil.rmtree(home, ignore_errors=True)          # holds a copy of the sign-in
     except liveproof.AgentMissing as e:
         pytest.skip(str(e))
 

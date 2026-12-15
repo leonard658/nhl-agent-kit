@@ -75,16 +75,13 @@ def run(agent: str, prompt: str, project: Path, env: dict, installed: bool) -> l
             return liveproof.claude(prompt, project, env)
         if agent == "antigravity":
             return liveproof.antigravity(prompt, project, env, skill_md)
-        home = liveproof.codex_home(Path(REAL_HOME) / ".codex", project.parent / "codex-home")
-        try:
+        with liveproof.codex_home(Path(REAL_HOME) / ".codex") as home:
             env = {**env, "CODEX_HOME": str(home)}
             if not installed:
                 real = liveproof.codex_listed(prompt, project, env)
                 if real:
                     pytest.skip(f"kit-canary is installed for real at {real}; the control can't run")
             return liveproof.codex(prompt, project, env, skill_md, project / FOLDER[agent])
-        finally:
-            shutil.rmtree(home, ignore_errors=True)          # holds a copy of the sign-in
     except liveproof.AgentMissing as e:
         pytest.skip(str(e))
 

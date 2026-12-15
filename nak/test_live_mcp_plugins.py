@@ -14,6 +14,7 @@ nak applies into scratch homes, running the real agent CLIs where it uses them:
         kit-plugin-probe in `codex debug prompt-input`; after nak undo neither does.
         Antigravity's `agy plugin install` only writes the real home, so it isn't run here.
 """
+import contextlib
 import json
 import os
 import re
@@ -69,11 +70,13 @@ def claude_home(tmp: Path) -> Path:
     return home
 
 
-def codex_home(tmp: Path) -> Path:
+@contextlib.contextmanager
+def codex_home(tmp: Path):
+    """A scratch nak home whose .codex is the shared test Codex home (liveproof.codex_home)."""
     home = tmp / "agent-home"
-    (home / ".codex").mkdir(parents=True)
-    liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")     # sign-in, config, unelevated sandbox
-    return home
+    home.mkdir(parents=True)
+    with liveproof.codex_home(Path(REAL_HOME) / ".codex", link=home / ".codex"):
+        yield home
 
 
 def run_claude(prompt, project, env):
@@ -114,7 +117,8 @@ def test_claude_mcp(tmp_path, real_env, on):
 def test_codex_mcp(tmp_path, real_env, on):
     env = liveproof.agent_env(real_env, tmp_path, REPO)
     require_signed_in("codex", env)
-    home, project = codex_home(tmp_path), tmp_path / "project"
+    stack = contextlib.ExitStack()
+    home, project = stack.enter_context(codex_home(tmp_path)), tmp_path / "project"
     project.mkdir()
     before = (home / ".codex" / "config.toml").read_bytes() if (home / ".codex" / "config.toml").exists() else None
     repo = scratch_repo(tmp_path, on)
@@ -139,7 +143,7 @@ def test_codex_mcp(tmp_path, real_env, on):
             now = (home / ".codex" / "config.toml").read_bytes() if (home / ".codex" / "config.toml").exists() else None
             assert now == before
     finally:
-        shutil.rmtree(home, ignore_errors=True)
+        stack.close()                       # removes the sign-in copy and the link
 
 
 @pytest.mark.live
@@ -226,7 +230,8 @@ def test_claude_plugin(tmp_path, real_env):
 def test_codex_plugin(tmp_path, real_env):
     env = liveproof.agent_env(real_env, tmp_path, REPO)
     require_signed_in("codex", env)
-    home, project = codex_home(tmp_path), tmp_path / "project"
+    stack = contextlib.ExitStack()
+    home, project = stack.enter_context(codex_home(tmp_path)), tmp_path / "project"
     project.mkdir()
     repo = scratch_repo(tmp_path, False, plugins_toml("codex", market(tmp_path)))
     env = {**env, "CODEX_HOME": str(home / ".codex")}
@@ -243,4 +248,4 @@ def test_codex_plugin(tmp_path, real_env):
         nak(home, repo, "undo")
         assert not listed()
     finally:
-        shutil.rmtree(home, ignore_errors=True)
+        stack.close()                       # removes the sign-in copy and the link

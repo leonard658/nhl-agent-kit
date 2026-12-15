@@ -155,20 +155,23 @@ def test_strip_to_skills_keeps_only_skill_folders(tmp_path):
                     ".gemini/config/skills/c/SKILL.md", ".local/state/nak/x"]
 
 
-def test_unelevated_replaces_only_the_windows_table():
-    import tomllib
-    real = 'model = "x"\n\n[windows]\nsandbox = "elevated"\nallow_mxc = true\n\n[tui]\nnotifications = false\n'
-    t = tomllib.loads(liveproof.unelevated(real))
-    assert t == {"model": "x", "tui": {"notifications": False}, "windows": {"sandbox": "unelevated"}}
-    assert tomllib.loads(liveproof.unelevated(""))["windows"] == {"sandbox": "unelevated"}
-
-
-def test_codex_home_never_copies_the_elevated_sandbox(tmp_path):
-    import tomllib
-    real = tmp_path / "real"
-    real.mkdir()
+def test_codex_home_is_shared_keeps_sandbox_and_drops_the_sign_in(tmp_path):
+    real = tmp_path / "home" / ".codex"
+    real.mkdir(parents=True)
     (real / "auth.json").write_text("{}")
-    (real / "config.toml").write_text('[windows]\nsandbox = "elevated"\n')
-    h = liveproof.codex_home(real, tmp_path / "scratch")
-    assert tomllib.loads((h / "config.toml").read_text())["windows"]["sandbox"] == "unelevated"
-    assert (real / "config.toml").read_text() == '[windows]\nsandbox = "elevated"\n'
+    (real / "config.toml").write_text(ELEVATED)
+    with liveproof.codex_home(real) as h:
+        assert h == tmp_path / "home" / ".nak-test" / "codex-home"
+        assert (h / "auth.json").is_file() and 'sandbox = "elevated"' in (h / "config.toml").read_text()
+        (h / ".sandbox").mkdir()                                   # Codex's sandbox setup
+        (h / "agents").mkdir()                                     # left by a test
+    assert not (h / "auth.json").exists()                          # sign-in copy gone afterwards
+    link = tmp_path / "nakhome" / ".codex"
+    with liveproof.codex_home(real, link=link, config="x = 1\n") as h2:
+        assert h2 == h and (h / ".sandbox").is_dir() and not (h / "agents").exists()
+        assert (link / "config.toml").read_text() == "x = 1\n"     # nak writes through the link
+    assert not link.exists() and (h / ".sandbox").is_dir()
+    assert (real / "config.toml").read_text() == ELEVATED
+
+
+ELEVATED = '[windows]\nsandbox = "elevated"\n'

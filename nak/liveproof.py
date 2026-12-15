@@ -20,6 +20,7 @@ the repo removed (Codex found it through $env:PWD and other variables).
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -229,36 +230,53 @@ def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path, extra: list[s
 
 # ---------------------------------------------------------------- Codex
 
-def unelevated(config_text: str) -> str:
-    """A Codex config.toml with its Windows sandbox set to "unelevated" (a restricted
-    token). The "elevated" sandbox is set up once per CODEX_HOME by relaunching a helper
-    with `runas`, so every fresh scratch home raised a Windows UAC prompt (and commands
-    failed when nobody approved it). The unelevated one needs no setup and no admin."""
-    lines = config_text.replace("\r\n", "\n").split("\n")
-    out, skip = [], False
-    for line in lines:
-        if re.match(r"^\s*\[", line):
-            skip = re.match(r"^\s*\[\s*windows\s*\]", line) is not None
-        if not skip:
-            out.append(line)
-    text = "\n".join(out).rstrip("\n")
-    return (text + "\n\n" if text else "") + '[windows]\nsandbox = "unelevated"\n'
+KEEP = (".sandbox", "sandbox")       # name prefixes in a Codex home: its Windows sandbox setup
 
 
-def codex_home(real_codex_dir: Path, scratch: Path) -> Path:
-    """A scratch CODEX_HOME holding only copies of the sign-in and config, so the real
-    ~/.codex isn't used or written. Delete it afterwards: it holds a copy of the sign-in.
-    Its Windows sandbox is "unelevated" (see unelevated()).
-    (~/.agents/skills still comes from the real profile; Codex ignores HOME/USERPROFILE.)"""
-    scratch.mkdir(parents=True, exist_ok=True)
-    if (real_codex_dir / "auth.json").is_file():
-        shutil.copy(real_codex_dir / "auth.json", scratch / "auth.json")
-    real = real_codex_dir / "config.toml"
-    (scratch / "config.toml").write_text(unelevated(real.read_text(encoding="utf-8") if real.is_file() else ""),
-                                         encoding="utf-8")
-    if not (scratch / "auth.json").is_file():
+def test_codex_dir(real_codex_dir: Path) -> Path:
+    """The one Codex home the live checks share: ~/.nak-test/codex-home. Codex's elevated
+    Windows sandbox is set up once per CODEX_HOME through a UAC prompt, so a fresh scratch
+    home per test meant a prompt per test (and failed commands when nobody approved it).
+    Outside %TEMP%, since Codex won't put its sandbox helpers there."""
+    return real_codex_dir.parent / ".nak-test" / "codex-home"
+
+
+@contextlib.contextmanager
+def codex_home(real_codex_dir: Path, link: Path | None = None, config: str | None = None):
+    """Yield the shared test CODEX_HOME holding copies of the sign-in and config (config:
+    this text instead of the real config.toml). Everything from earlier runs is cleared
+    except Codex's sandbox setup; afterwards the sign-in copy is removed. link: also make
+    this path (e.g. <scratch nak home>/.codex) a link to it, so nak can apply into it.
+    The real ~/.codex is never used or written. (~/.agents/skills still comes from the real
+    profile; Codex ignores HOME/USERPROFILE.)"""
+    home = test_codex_dir(real_codex_dir)
+    home.mkdir(parents=True, exist_ok=True)
+    for c in list(home.iterdir()):
+        if c.name.startswith(KEEP):
+            continue
+        try:
+            shutil.rmtree(c) if c.is_dir() and not c.is_symlink() else c.unlink()
+        except OSError:
+            pass            # Codex's own history databases, held open by a Codex still exiting
+    if not (real_codex_dir / "auth.json").is_file():
         raise AgentMissing("codex is not signed in (no ~/.codex/auth.json); run codex login")
-    return scratch
+    shutil.copy(real_codex_dir / "auth.json", home / "auth.json")
+    real = real_codex_dir / "config.toml"
+    text = config if config is not None else (real.read_text(encoding="utf-8") if real.is_file() else "")
+    (home / "config.toml").write_text(text, encoding="utf-8")
+    if link is not None:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            import _winapi
+            _winapi.CreateJunction(str(home), str(link))
+        else:
+            os.symlink(home, link, target_is_directory=True)
+    try:
+        yield home
+    finally:
+        (home / "auth.json").unlink(missing_ok=True)            # the sign-in copy
+        if link is not None and os.path.lexists(link):
+            os.unlink(link) if link.is_symlink() else os.rmdir(link)
 
 
 def codex_listed(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary",
