@@ -4,7 +4,9 @@ through help and follows it, with the library skill never linked.
 Setup per case, in a temp project used as nak's home (like test_live_canary.py):
   - `nak --home <project> apply` links the default profile (help, kit-canary) into the
     project-scope skill folders. kit-library-probe stays in the library.
-  - `nak` is reached through a shim folder outside the repo, first on PATH; nak's own config and state are moved out of the project after install. The
+  - `nak` is reached through a shim folder outside the repo and the project, first on PATH
+    (Codex's in ~/.nak-test, which its sandbox users can read); nak's own config and state
+    are moved out of the project after install. The
     agent's environment has every other mention of the repo removed, so the only way
     to the library is the nak command.
 
@@ -79,8 +81,9 @@ def nak_cli(project: Path, env: dict, *argv) -> dict:
 
 
 def shim(bin_dir: Path) -> Path:
-    """`nak` on PATH, for cmd/PowerShell (nak.cmd) and bash (nak), outside the repo."""
-    bin_dir.mkdir(parents=True)
+    """`nak` on PATH, for cmd/PowerShell (nak.cmd) and bash (nak), outside the repo and the
+    workspace. Rewritten on each call; the content depends only on this Python."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
     py = Path(sys.executable)
     (bin_dir / "nak.cmd").write_text(f'@"{py}" -m nak %*\r\n', encoding="utf-8")
     (bin_dir / "nak").write_text(f'#!/bin/sh\nexec "{py.as_posix()}" -m nak "$@"\n', encoding="utf-8", newline="\n")
@@ -114,10 +117,19 @@ def setup(tmp_path: Path, real_env: dict, agent: str, with_help: bool) -> tuple[
         if (project / d).exists():
             shutil.move(project / d, nak_home / d)
     assert sorted(p.name for p in project.iterdir()) == [".agents", ".claude", ".gemini"]
+    if agent == "codex":
+        # Codex reads only .agents/skills. The other agents' folders hold more routes to the
+        # repo: a Codex control searched the workspace, found the repo path in the .nak-copy
+        # marker of Antigravity's kit-canary copy (.gemini) and read the library from there.
+        liveproof._prune_to(project, [project / FOLDER[agent]])
     env["NAK_HOME"] = str(nak_home)
-    # Codex's Windows sandbox runs commands as another user that can read the workspace but
-    # not the rest of the temp folder (an installed nak.exe works), so only its shim is inside
-    bin_dir = project / ".nak-bin" if agent == "codex" else tmp_path / "bin"
+    # The shim stays out of the workspace: when it was inside, Codex's control listed the
+    # workspace, read the shim (which names the repo's python) and reached the library
+    # without help. Codex's Windows sandbox runs commands as users that can't read the rest
+    # of %TEMP%, so Codex's shim goes in ~/.nak-test, which Codex grants them read access to
+    # (the shared test CODEX_HOME lives there).
+    bin_dir = (liveproof.test_codex_dir(Path(REAL_HOME) / ".codex").parent / "nak-bin"
+               if agent == "codex" else tmp_path / "bin")
     env["PATH"] = str(shim(bin_dir)) + os.pathsep + env["PATH"]
     return project, env
 
