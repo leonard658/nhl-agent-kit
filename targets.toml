@@ -54,6 +54,12 @@
 #                    "skill-overrides" = --settings <file> with {"skillOverrides": {name: "off"}}
 #                    "skills-config"   = -c 'skills.config=[{name="<name>",enabled=false}]'
 #                  missing = can't; nak run refuses a profile that would drop one
+#   plugins        which plugin CLI plugins.toml drives: "claude-cli", "codex-cli", "agy-cli"
+#                  (nak/core/plugins.py); missing = plugins.toml section ignored
+#   session_mcp    how `nak run` adds a .toml profile's `mcp` servers for one session:
+#                    "mcp-config"   = --mcp-config <session folder>/mcp.json (Claude Code)
+#                    "config-flags" = -c mcp_servers.<name>.<key>=... (Codex)
+#                  missing = can't; nak run refuses a profile with mcp
 #   session_tools  how `nak run` gives a session only a .toml profile's `tools`:
 #                    "tools-flag" = --tools <names> (plus session_tools_always, e.g. Skill)
 #                  missing = can't; nak run refuses a profile with tools
@@ -79,7 +85,9 @@
 #   hooks (2026-12-14): a PreToolUse hook blocked a shell command live in all three (Claude Code
 #     settings.json, Codex hooks.json with its trust bypassed, Antigravity project .agents/hooks.json).
 #     Codex runs hooks only after they're trusted in /hooks (that's why none fired in phase 1).
-#   mcp paths: not tested yet (phase 8).
+#   mcp (2026-12-14): kit-echo reached live: Claude Code via `claude mcp add-json --scope user` and
+#     --mcp-config, Codex via [mcp_servers] and -c (its tools need default_tools_approval_mode =
+#     "approve" in exec), Antigravity via mcp_config.json (project .agents/mcp_config.json in tests).
 
 [claude]
 name         = "Claude Code"
@@ -106,6 +114,8 @@ builtins       = "skill-overrides"            # checked live 2026-12-14: "off" d
 session_add    = "add-dir"                    # checked live 2026-12-14 (Claude Code 2.1.316)
 session_remove = "skill-overrides"
 session_tools  = "tools-flag"
+session_mcp    = "mcp-config"
+plugins        = "claude-cli"
 session_tools_always = ["Skill"]              # so the session can still load skills
 
 [codex]
@@ -130,6 +140,8 @@ hook_trust   = "review"                       # new hooks run only once trusted 
 permissions  = "toml-block"
 project_skills = ".agents/skills"
 builtins       = "skills-config"              # checked live 2026-12-14 (0.153.4): by name, in the user config.toml
+session_mcp    = "config-flags"
+plugins        = "codex-cli"
 session_remove = "skills-config"              # checked live 2026-12-14; adding would need a second CODEX_HOME
 
 [antigravity]
@@ -153,6 +165,7 @@ role_extra   = { subagent = true, mainAgent = false }
 hooks_format = "named-json"
 hook_events  = { before-shell = "PreToolUse|run_command", after-edit = "PostToolUse|write_to_file|replace_file_content|multi_replace_file_content", session-start = "SessionStart", stop = "Stop" }
 hook_block   = "json-deny"
+plugins      = "agy-cli"                      # installs into ~/.gemini/config/plugins/
 # no permissions key: where its permission settings live isn't documented for the CLI
 # no builtins: its built-in skills (~/.gemini/antigravity-cli/builtin/skills) are mounted by
 # name and have no setting to turn them off (1.5.30)

@@ -36,6 +36,9 @@ def plan_lines(plan) -> list[str]:
         if f.kind != "nak":
             out.append(f"~ file    {f.path.name} → {', '.join(f.agents)} (restart: new sessions)")
     out += [f"! skip    {c.path.name}: {c.message}" for c in plan.file_conflicts]
+    out += [f"{'+' if c.action == 'add' else '-' if c.action == 'remove' else '~'} {c.kind:<7} {c.name} → {c.agent}"
+            for c in plan.commands]
+    out += [f"! skip    {c.kind} {c.name}: {c.message}" for c in plan.cmd_conflicts]
     return out
 
 

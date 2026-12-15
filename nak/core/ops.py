@@ -213,7 +213,7 @@ def preview(changes: list[Change], mode: str = "auto") -> dict:
 
 
 def _steps(p: Plan) -> list[dict]:
-    return [s.to_dict() for s in p.steps] + [f.to_dict() for f in p.files]
+    return [s.to_dict() for s in p.steps] + [f.to_dict() for f in p.files] + [c.to_dict() for c in p.commands]
 
 
 def apply_changes(pv: dict) -> dict:

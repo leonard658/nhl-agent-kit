@@ -70,7 +70,8 @@ def _plan_text(p, repo: Path) -> str:
         if s.reason:
             line += f"  ({s.reason})"
         out.append(line)
-    if not p.steps and not [f for f in p.files if f.kind != "nak"] and not p.file_conflicts:
+    if not p.steps and not [f for f in p.files if f.kind != "nak"] and not p.file_conflicts and not p.commands \
+            and not p.cmd_conflicts:
         out.append("  nothing to change")
     shown = [f for f in p.files if f.kind != "nak"]
     if shown:
@@ -81,10 +82,19 @@ def _plan_text(p, repo: Path) -> str:
         out += [f"      {line}" for line in f.summary]
     for c in p.file_conflicts:
         out.append(f"  ! conflict {_tilde(c.path)}  [{','.join(c.agents)}]  {c.message}")
+    if p.commands:
+        out.append("Through the agents' own CLIs:")
+    for c in p.commands:
+        out.append(f"  {FILE_SYMBOL.get({'add': 'create', 'remove': 'delete', 'replace': 'update'}[c.action])} "
+                   f"{c.action:<8} {c.kind} {c.name}  [{c.agent}]")
+        out += [f"      $ {' '.join(a if len(a) < 120 else a[:117] + '...' for a in argv)}" for argv in c.run]
+        out += [f"      {line}" for line in c.summary if line.startswith("note:")]
+    for c in p.cmd_conflicts:
+        out.append(f"  ! conflict {c.kind} {c.name}  [{c.agent}]  {c.message}")
     for folder, names in p.orphans:
         out.append(f"  note: {_tilde(folder)} is no longer read by any agent but still has "
                    f"{', '.join(names)}; nak sync --prune removes them")
-    out.append(f"{p.count} to change, {len(p.conflicts) + len(p.file_conflicts)} conflict(s) skipped, "
+    out.append(f"{p.count} to change, {len(p.conflicts) + len(p.file_conflicts) + len(p.cmd_conflicts)} conflict(s) skipped, "
                f"{len(p.unchanged)} already correct")
     return "\n".join(out)
 

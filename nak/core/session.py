@@ -58,6 +58,7 @@ class Session:
     session_dir: Path | None = None     # holds the added skills' links (add-dir)
     sources: dict = field(default_factory=dict)     # added skill name -> its folder in the repo
     settings: dict | None = None        # written to <session_dir>/settings.json (skill-overrides)
+    mcp: dict | None = None             # written to <session_dir>/mcp.json (session_mcp = "mcp-config")
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -110,7 +111,8 @@ def build(now: State, target: State, agent_id: str, fix: str | None = None) -> S
                         f"{agent.name} can't hide skills for one session (profile '{target.profile}' drops "
                         f"{', '.join(s.remove)}). {fix}.")
 
-    folder = run_dir() / agent_id / folder_key({n: want[n].path for n in s.add}, s.remove)
+    servers = (target.session or {}).get("mcp") or []
+    folder = run_dir() / agent_id / folder_key({n: want[n].path for n in s.add}, s.remove, servers)
     if s.add:                                               # add-dir
         s.session_dir = folder
         s.sources = {n: want[n].path for n in s.add}
@@ -123,6 +125,13 @@ def build(now: State, target: State, agent_id: str, fix: str | None = None) -> S
     elif s.remove and remove_kind == "skills-config":
         rules = ",".join(f"{{name={json.dumps(n)},enabled=false}}" for n in s.remove)
         s.flags += ["-c", f"skills.config=[{rules}]"]
+    if servers:
+        from nak.core import mcp as mcpmod
+        mflags, mfile = mcpmod.session_flags(now, agent_id, servers, folder)
+        if mfile is not None:
+            s.session_dir = folder
+            s.mcp = mfile
+        s.flags += mflags
     tools = (target.session or {}).get("tools")
     if tools is not None:
         if agent.config.get("session_tools") != "tools-flag":
@@ -143,11 +152,14 @@ def build(now: State, target: State, agent_id: str, fix: str | None = None) -> S
     return s
 
 
-def folder_key(add: dict[str, Path], remove: list[str]) -> str:
+def folder_key(add: dict[str, Path], remove: list[str], mcp: list[str] | None = None) -> str:
     """A session folder's name: a hash of exactly what it holds (added skills with their
-    source folders, hidden skills). Different skill sets never share a folder, so starting
-    one session can't change another that's running."""
-    body = json.dumps({"add": sorted((n, str(p)) for n, p in add.items()), "remove": sorted(remove)})
+    source folders, hidden skills, MCP servers). Different sets never share a folder, so
+    starting one session can't change another that's running."""
+    body = {"add": sorted((n, str(p)) for n, p in add.items()), "remove": sorted(remove)}
+    if mcp:
+        body["mcp"] = sorted(mcp)
+    body = json.dumps(body)
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
@@ -183,6 +195,11 @@ def prepare(s: Session, agent: Agent, repo: Path) -> None:
             _write_if_changed(settings, json.dumps(s.settings, indent=2) + "\n")
         elif settings.exists():
             settings.unlink()
+        mcpf = s.session_dir / "mcp.json"
+        if s.mcp is not None:
+            _write_if_changed(mcpf, json.dumps(s.mcp, indent=2) + "\n")
+        elif mcpf.exists():
+            mcpf.unlink()
         folder = s.session_dir / ".claude" / "skills"
         folder.mkdir(parents=True, exist_ok=True)
         mode = planmod.resolve_mode("auto")
@@ -222,7 +239,7 @@ def prune(agent_id: str, repo: Path, keep: Path | None = None, now: float | None
         entries = list(skills.iterdir()) if skills.is_dir() else []
         if not all(planmod.read_entry(c, repo).owned for c in entries):
             continue
-        if any(c.name not in (MANIFEST, "settings.json", ".claude") for c in d.iterdir()):
+        if any(c.name not in (MANIFEST, "settings.json", "mcp.json", ".claude") for c in d.iterdir()):
             continue
         for c in entries:
             shutil.rmtree(c) if planmod.read_entry(c, repo).kind == "copy" else planmod._remove_link(c)

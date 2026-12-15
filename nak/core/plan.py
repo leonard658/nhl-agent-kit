@@ -224,6 +224,9 @@ class Plan:
     files: list = field(default_factory=list)       # files.FileStep: changes to agents' own files
     file_conflicts: list = field(default_factory=list)
     warnings: list = field(default_factory=list)    # state.Problem from wants (shown, not blocking)
+    commands: list = field(default_factory=list)    # commands.CmdStep: changes through agents' own CLIs
+    cmd_conflicts: list = field(default_factory=list)
+    cmd_record: object = None                       # files.FileStep for owned-commands.json (written last)
 
     @property
     def changes(self) -> list[Step]:
@@ -232,12 +235,12 @@ class Plan:
 
     @property
     def empty(self) -> bool:
-        return not self.changes and not self.files
+        return not self.changes and not self.files and not self.commands and self.cmd_record is None
 
     @property
     def count(self) -> int:
-        """Changes a person sees: links plus agents' files (not nak's own record)."""
-        return len(self.changes) + sum(1 for f in self.files if f.kind != "nak")
+        """Changes a person sees: links, agents' files and commands (not nak's own records)."""
+        return len(self.changes) + sum(1 for f in self.files if f.kind != "nak") + len(self.commands)
 
     @property
     def conflicts(self) -> list[Step]:
@@ -252,6 +255,8 @@ class Plan:
                 "files": [f.to_dict() for f in self.files],
                 "file_conflicts": [c.to_dict() for c in self.file_conflicts],
                 "warnings": [{"code": w.code, "message": w.message} for w in self.warnings],
+                "commands": [c.to_dict() for c in self.commands],
+                "cmd_conflicts": [c.to_dict() for c in self.cmd_conflicts],
                 "errors": [{"code": e.code, "message": e.message} for e in self.errors]}
 
 
@@ -344,12 +349,15 @@ def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
     for s in steps:
         if s.action in ("create", "update") and s.kind == "copy":
             source_hash(s.source)
-    from nak.core import files as filesmod, wants as wantsmod
+    from nak.core import commands as cmdmod, files as filesmod, wants as wantsmod
     w, problems = wantsmod.collect(st)
+    cmd_wants = w.pop("cmd_wants")
     errors = list(st.errors) + [p for p in problems if p.level == "error"]
     fsteps, fconflicts = filesmod.build(**w) if not errors else ([], [])
+    csteps, cconflicts, record = cmdmod.build(cmd_wants, wantsmod.present) if not errors else ([], [], None)
     return Plan(repo, mode, steps, unchanged, errors, hashes, orphans, fsteps, fconflicts,
-                [p for p in problems if p.level == "warning"])
+                [p for p in problems if p.level == "warning"], csteps, cconflicts,
+                cmdmod.record_step(record) if record is not None else None)
 
 
 def _same(a: Path | None, b: Path) -> bool:
@@ -502,12 +510,12 @@ def apply_locked(p: Plan) -> dict:
     for s in p.changes:
         if not _matches(s.path, p.repo, s.current):
             raise PlanError("stale_plan", f"{s.path} changed since the plan was made; run nak plan again")
-    for f in p.files:
+    for f in p.files + ([p.cmd_record] if p.cmd_record else []):
         if not filesmod.matches(f):
             raise PlanError("stale_plan", f"{f.path} changed since the plan was made; run nak plan again")
     rec = {"id": _new_id(), "repo": str(p.repo), "mode": p.mode,
            "status": "running", "steps": [], "skipped": [s.to_dict() for s in p.conflicts]
-           + [c.to_dict() for c in p.file_conflicts]}
+           + [c.to_dict() for c in p.file_conflicts] + [c.to_dict() for c in p.cmd_conflicts]}
     if p.empty:
         rec["status"] = "nothing"
         return rec
@@ -523,6 +531,13 @@ def apply_locked(p: Plan) -> dict:
         for f in p.files:
             where = f.path
             filesmod.apply_step(f, rec, backup_dir(), _log)
+        from nak.core import commands as cmdmod
+        for c in p.commands:
+            where = f"{c.kind} {c.name} ({c.agent})"
+            cmdmod.apply_step(c, rec, _log)
+        if p.cmd_record is not None:
+            where = p.cmd_record.path
+            filesmod.apply_step(p.cmd_record, rec, backup_dir(), _log)
     except BaseException as e:
         rec["status"] = "partial"
         rec["error"] = f"{type(e).__name__}: {e}"
@@ -608,7 +623,9 @@ def undo() -> dict:
             final[op["path"]] = op
         for path, op in final.items():
             pth = Path(path)
-            if op["op"] == "file":
+            if op["op"] == "cmd":
+                ok = True                   # the agent's own CLI reports problems when undone
+            elif op["op"] == "file":
                 ok = filesmod.undo_ready(op)
             elif op["op"] == "create":
                 ok = _matches(pth, repo, _entry_from(op["entry"]))
@@ -622,7 +639,10 @@ def undo() -> dict:
 
         for op in reversed(todo["steps"]):
             pth = Path(op["path"])
-            if op["op"] == "file":
+            if op["op"] == "cmd":
+                from nak.core import commands as cmdmod
+                cmdmod.undo_op(op)
+            elif op["op"] == "file":
                 filesmod.undo_op(op)
             elif op["op"] == "create":
                 e = _entry_from(op["entry"])

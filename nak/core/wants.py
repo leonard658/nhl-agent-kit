@@ -214,7 +214,7 @@ def _instruction_wants(st: State, problems: list[Problem], out: dict):
 def collect(st: State) -> tuple[dict, list[Problem]]:
     from nak.core import hooks, roles
     out = {"json_wants": [], "block_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {},
-           "text_wants": []}
+           "text_wants": [], "cmd_wants": []}
     problems: list[Problem] = []
     _builtins_wants(st, problems, out)
     _instruction_wants(st, problems, out)
@@ -223,4 +223,15 @@ def collect(st: State) -> tuple[dict, list[Problem]]:
     out["managed_dirs"].update(managed)
     out["json_wants"] += hooks.hook_wants(st, problems)
     _permission_wants(st, problems, out)
+    from nak.core import mcp, plugins
+    mcp.mcp_wants(st, problems, out)
+    plugins.plugin_wants(st, problems, out)
     return out, problems
+
+
+def present(agent: str, kind: str):
+    """What an agent has now, for command steps (None: can't tell)."""
+    from nak.core import mcp, plugins
+    if kind == "mcp":
+        return mcp.claude_present()
+    return plugins.present(agent, kind)
