@@ -474,3 +474,24 @@ async def focus_and_mode(app, pilot, home):
 
 def test_starts_focused_on_skills_and_applies_in_its_mode(world, fake_home):
     focus_and_mode(fake_home)
+
+
+# ---------------------------------------------------------------- context
+
+@tui()
+async def context(app, pilot):
+    app.query_one("TabbedContent").active = "context"
+    await pilot.pause()
+    t = table(app, "context-table")
+    rows = [tuple(str(c) for c in t.get_row_at(i)) for i in range(t.row_count)]
+    assert ("claude", "skill", "kit-canary", "kit") in rows
+    assert ("codex", "mcp", "gh", "kit") in rows
+    assert ("claude", "role", "kit-reader", "kit") in rows
+    assert app.focused is t                                   # its keys work as soon as it opens
+
+
+def test_context_tab(world, fake_repo):
+    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n  agents: [codex]\n")
+    (fake_repo / "roles").mkdir()
+    (fake_repo / "roles" / "kit-reader.md").write_text("---\nname: kit-reader\ndescription: x\n---\nbody\n")
+    context()

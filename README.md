@@ -872,4 +872,14 @@ What's built but not yet shown to work end to end, as of 2026-12-14. Each item s
 - **`help` in real sessions.** `nak` isn't on PATH on this machine yet (venv install), so `help` works only in the tests, which provide a shim.
 - **Codex's per-session hiding and my own config.** Not checked whether `nak run`'s `-c skills.config=[...]` replaces or adds to `[[skills.config]]` entries in `~/.codex/config.toml`. If it replaces them, a `nak run` Codex session drops my own disables.
 - **Interactive `nak run`.** Proven in print mode only (`claude -p`, `codex debug prompt-input`).
-- **Codex hooks.** Parsed but none fired in a test; to settle in phase 6.
+- **Codex hooks in real use.** Settled in phase 6: Codex runs a hook only once it's trusted. The live tests bypass trust (`--dangerously-bypass-hook-trust`); the `/hooks` trust step itself is manual and hasn't been walked through.
+
+**Phases 4–8**
+
+- **The real-home check for phases 4–8.** Every live proof ran in scratch homes. Applying `builtins.toml`, roles, hooks, permissions, instructions, MCP and plugins into the real `~/.claude`, `~/.codex` and `~/.gemini`, proving them there and undoing, waits for my approval of its plan.
+- **Antigravity's user-scope paths.** Its roles, hooks, MCP servers and instructions were proven in project scope (`.agents/`, project `GEMINI.md`), because Antigravity ignores `GEMINI_HOME`. The user-scope files nak writes (`~/.gemini/config/agents/`, `hooks.json`, `mcp_config.json`, `~/.gemini/GEMINI.md`) come from its docs and phase 1, not from a phase 4–8 run. The real-home check closes it.
+- **Antigravity plugins.** `agy plugin install` only writes the real home, so it ran in fast tests (a fake CLI) only. Its MCP call was proven attempted, not completed: headless Antigravity refused the call on permission grounds.
+- **`nak add` / `nak update` against a real remote.** Proven with local git repos as upstreams; a GitHub clone hasn't run. `nak update`'s test step ran with a stand-in in the fast tests; `nak test` itself is proven live.
+- **nak's own hooks inside an agent.** `log-skill-use` and `session-check` are tested through the runner, not in a live agent session.
+- **`nak run` with a profile's `tools` or `mcp`.** The flags were proven live in spikes and the commands in fast tests (`--dry-run`); no session has been started with them through `nak run`.
+- **CI's weekly path.** The scheduled `nak outdated` job (opening an issue) hasn't run yet; the push job passes. Antigravity has no Linux install for `nak doctor --ci`. Docker Desktop wasn't running, so no local container run.
