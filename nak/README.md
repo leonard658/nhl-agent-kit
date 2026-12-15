@@ -22,7 +22,10 @@ nak/
 │   ├── roles.py      # roles/*.md -> generated per-agent files
 │   ├── hooks.py      # hooks.yaml -> agents' hook configs; the nak hook runner
 │   ├── project.py    # [project] items of the repo you're in (read-only)
-│   └── doctor.py     # nak doctor and the local snapshot
+│   ├── doctor.py     # nak doctor and the local snapshot
+│   ├── commands.py   # command steps: changes through an agent's own CLI, undone by the inverse
+│   ├── mcp.py        # mcp.yaml -> each agent's MCP config; per-session servers
+│   └── plugins.py    # plugins.toml -> each agent's plugin commands
 ├── cli.py            # argparse → core.ops
 ├── liveproof.py      # how a skill is proven loaded from each agent's event stream
 └── tui/              # Textual app → core.ops

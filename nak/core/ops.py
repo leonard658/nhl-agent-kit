@@ -544,6 +544,13 @@ def context(cwd: Path | None = None) -> dict:
         for a, agent in st.agents.items():
             if agent.config.get("import"):
                 rows.append({"agent": a, "kind": "instructions", "name": "instructions/global.md", "source": "kit"})
+    from nak.core import mcp as mcpmod
+    for s in mcpmod.load_servers(st.repo, []):
+        if not s.enabled:
+            continue
+        for a, agent in st.agents.items():
+            if (s.agents is None or a in s.agents) and agent.config.get("mcp"):
+                rows.append({"agent": a, "kind": "mcp", "name": s.name, "source": "kit"})
     for a, pol in wants.builtins_policy(st, []).items():
         for n, v in sorted((pol.get("overrides") or {}).items()):
             rows.append({"agent": a, "kind": "built-in", "name": f"{n} = {v}", "source": "kit"})

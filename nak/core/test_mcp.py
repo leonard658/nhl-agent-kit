@@ -17,10 +17,11 @@ class FakeCLI:
     """Plays claude / codex / agy: records each command and changes the files their real
     CLIs change, so nak's 'what's there now' reads see the result."""
     def __init__(self, home: Path):
-        self.home, self.calls, self.fail = home, [], None
+        self.home, self.calls, self.envs, self.fail = home, [], [], None
 
     def __call__(self, argv, env):
         self.calls.append(argv)
+        self.envs.append(env)
         if self.fail and self.fail in " ".join(argv):
             return subprocess.CompletedProcess(argv, 1, "", "boom")
         cli, rest = argv[0], argv[1:]
@@ -86,6 +87,7 @@ def test_each_agent_gets_the_server_its_way(fake_repo, fake_home, cli, nak):
     assert code == 0, out + err
     script = (fake_repo / "mcp" / "kit-echo.py").resolve().as_posix()
     add = cli.calls[0]
+    assert cli.envs[0] == {"CLAUDE_CONFIG_DIR": str(fake_home / ".claude")}   # never the real home
     assert add[:6] == ["claude", "mcp", "add-json", "--scope", "user", "kit-echo"]
     assert json.loads(add[6]) == {"type": "stdio", "command": Path(sys.executable).as_posix(), "args": [script]}
     s = json.loads((fake_home / ".claude" / "settings.json").read_text())

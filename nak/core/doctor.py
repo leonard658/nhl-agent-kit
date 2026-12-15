@@ -16,6 +16,8 @@ Checks, each "ok", "warn" or "error" (any error: exit 1):
   prompt        no setting that replaces an agent's built-in system prompt is set
   vendor        every vendor skill matches skills.lock, nothing blocks its audit
   usage         active skills not loaded for 60 days (from log-skill-use)
+  mcp           servers that need a one-time sign-in in each agent (url without token_env)
+  plugins       plugin skills that share a name with one of the kit's skills
   ci            (ci only) each installed agent lists the skills nak linked, without signing in
 """
 from __future__ import annotations
@@ -272,6 +274,42 @@ def _usage_checks(st: State, out: list[Check], now: datetime | None = None):
         out.append(Check("usage", "ok", f"every active skill was loaded in the last {UNUSED_DAYS} days"))
 
 
+def _mcp_checks(st: State, out: list[Check]):
+    from nak.core import mcp
+    servers = [s for s in mcp.load_servers(st.repo, []) if s.enabled and s.url and not s.token_env]
+    if servers:
+        names = ", ".join(s.name for s in servers)
+        out.append(Check("mcp", "ok", f"sign in once per agent for {names} (Claude Code: /mcp; Codex: codex mcp login "
+                                      "<name>; Antigravity: its MCP servers panel); sign-ins aren't synced"))
+    else:
+        out.append(Check("mcp", "ok", "no MCP server needs a sign-in"))
+
+
+def _plugin_skill_names(root: Path) -> dict[str, str]:
+    """skill name -> where, for every plugin skill under root (any depth: plugin caches nest)."""
+    found = {}
+    if root.is_dir():
+        for md in root.glob("**/skills/*/SKILL.md"):
+            found.setdefault(md.parent.name, str(md.parent))
+    return found
+
+
+def _plugin_checks(st: State, out: list[Check]):
+    from nak.core import plugins as pl
+    roots = {"Claude Code": pl._claude_dir() / "plugins",
+             "Codex": paths.home() / ".codex" / "plugins",
+             "Antigravity": paths.home() / ".gemini" / "config" / "plugins"}
+    clashes = []
+    for agent, root in roots.items():
+        for name, where in sorted(_plugin_skill_names(root).items()):
+            if name in st.skills:
+                clashes.append(f"{agent} plugin skill {name} ({where}) has the same name as the kit's {name}")
+    for c in clashes:
+        out.append(Check("plugins", "warn", c + "; keep one (each capability from one place)"))
+    if not clashes:
+        out.append(Check("plugins", "ok", "no plugin skill clashes with the kit's skills"))
+
+
 # ---------------------------------------------------------------- ci: agents list nak's links
 
 def _claude_lists(cwd: Path, env: dict) -> list[str] | None:
@@ -343,6 +381,8 @@ def run(st: State, mode: str = "full") -> dict:
     _prompt_checks(st, out)
     _vendor_checks(st, out)
     _usage_checks(st, out)
+    _mcp_checks(st, out)
+    _plugin_checks(st, out)
     if mode == "ci":
         _ci_checks(st, out)
     levels = {c.level for c in out}

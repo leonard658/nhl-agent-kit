@@ -229,3 +229,23 @@ def test_project_search_stops_at_home(fake_repo, fake_home, tmp_path, monkeypatc
     (fake_home / "notes").mkdir()
     from nak.core import project
     assert project.root(fake_home / "notes") is None
+
+
+
+def test_doctor_mcp_sign_in_and_plugin_clash(fake_repo, fake_home, nak):
+    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\nk:\n  url: https://x/mcp\n  token_env: K\n")
+    clash = fake_home / ".claude" / "plugins" / "cache" / "m" / "p" / "1.0" / "skills" / "kit-canary"
+    clash.mkdir(parents=True)
+    (clash / "SKILL.md").write_text("x")
+    code, body = j(nak, "doctor", "--quick")
+    msgs = {c["name"]: c["message"] for c in body["data"]["checks"] if c["name"] in ("mcp",)}
+    assert "sign in once per agent for gh " in msgs["mcp"] and " k " not in msgs["mcp"]
+    plug = [c for c in body["data"]["checks"] if c["name"] == "plugins"]
+    assert plug[0]["level"] == "warn" and "kit-canary" in plug[0]["message"]
+
+
+def test_context_lists_mcp(fake_repo, nak):
+    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n  agents: [codex]\n")
+    from nak.core import ops
+    rows = [(r["agent"], r["kind"], r["name"]) for r in ops.context()["rows"] if r["kind"] == "mcp"]
+    assert rows == [("codex", "mcp", "gh")]

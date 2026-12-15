@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phases 1–7 are built and proven live on one machine (2026-12-14): every command in the CLI reference works; Claude Code, Codex and Antigravity each find a library skill through `help`, load skills nak links, follow `instructions/global.md`, get roles with their tool limits (Codex can't limit a role's tools) and run nak's hooks; `nak test` proves triggering; `builtins.toml` turns bundled skills off in Claude Code and Codex; bare `nak` opens a first, plain TUI; CI passes on a clean Linux runner. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. See [Roadmap](#roadmap), `BUILD-ORDER.md` and [Not proven yet](#not-proven-yet).
+> **Status:** the framework (phases 1–8) is built and proven live on one machine (2026-12-14): every command in the CLI reference works; Claude Code, Codex and Antigravity each find a library skill through `help`, load skills nak links, follow `instructions/global.md`, get roles with their tool limits (Codex can't limit a role's tools), run nak's hooks and reach MCP servers from `mcp.yaml`; plugins install through Claude Code's and Codex's own CLIs; `nak test` proves triggering; `builtins.toml` turns bundled skills off in Claude Code and Codex; bare `nak` opens a first, plain TUI; CI passes on a clean Linux runner. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. See [Roadmap](#roadmap), `BUILD-ORDER.md` and [Not proven yet](#not-proven-yet).
 
 ---
 
@@ -582,8 +582,6 @@ Keep it short. Anything that can be enforced by a hook, a type, a lint or a test
 
 ## MCP servers and plugins
 
-*Later phase; built once more than a couple of servers are in use.*
-
 **MCP servers** are defined once in `mcp.yaml` and written into each agent's config:
 
 ```yaml
@@ -594,30 +592,41 @@ github:
 context7:
   command: npx
   args: ["-y", "@upstash/context7-mcp"]
+  env_vars: [CONTEXT7_KEY]         # passed through by name
+  approve: true                    # its tools run without asking, where the agent allows that
   agents: [claude, codex]          # optional; default = every agent
+kit-echo:
+  script: kit-echo.py              # in mcp/: run with nak's Python (test fixture)
 ```
 
 | Agent | Where `nak` writes | Notes |
 | --- | --- | --- |
-| Claude Code | via `claude mcp add-json --scope user` | `~/.claude.json` is a busy state file, so use the CLI |
-| Codex | `~/.codex/config.toml` `[mcp_servers.<name>]` | `bearer_token_env_var`, tool allowlists |
-| Antigravity | `~/.gemini/config/mcp_config.json` | Remote servers use `serverUrl` |
+| Claude Code | `claude mcp add-json --scope user` / `claude mcp remove` | `~/.claude.json` is a busy state file Claude Code rewrites all the time, so a backed-up edit could never be undone. These are command steps instead: journaled, and undone by the inverse command. `approve` adds `mcp__<server>` to `settings.json` `permissions.allow`. No tool allowlist |
+| Codex | `[mcp_servers.<name>]` in nak's block of `~/.codex/config.toml` | `bearer_token_env_var`, `env_vars`, `enabled_tools`; `approve` sets `default_tools_approval_mode = "approve"` (without it, `codex exec` refuses MCP calls) |
+| Antigravity | `mcpServers.<name>` in `~/.gemini/config/mcp_config.json` | Can't take a token or env var names from here; such servers are skipped for it with a warning |
 
-`nak` only removes servers it added. Sign-ins (OAuth) happen once per machine per agent and are never synced; `nak doctor` lists what still needs one. Prefer a skill that drives a good CLI (`gh`, `psql`) over an MCP server where one exists, since MCP tool definitions cost more context.
+`nak` only removes servers it added; a server of yours with the same name is a conflict. Secrets never go in `mcp.yaml`: an `env` key that looks like one is refused. Sign-ins (OAuth) happen once per machine per agent and are never synced; `nak doctor` lists the servers that need one. Prefer a skill that drives a good CLI (`gh`, `psql`) over an MCP server where one exists, since MCP tool definitions cost more context. A `.toml` profile's `mcp = [...]` adds servers for one `nak run` session (Claude Code `--mcp-config`, Codex `-c mcp_servers…`; Antigravity refuses).
 
-**Plugins** are agent-native bundles (skills, hooks, MCP, commands), so they aren't vendored. `plugins.toml` declares them and `nak` runs each agent's own plugin commands to match:
+Checked live: kit-echo answered in Claude Code and Codex after `nak apply`, Antigravity called it, and after `nak undo` it was gone.
+
+**Plugins** are agent-native bundles (skills, hooks, MCP, commands), so they aren't vendored. `plugins.toml` declares them and `nak` runs each agent's own plugin commands to match (command steps, like Claude Code's MCP servers):
 
 ```toml
 [claude]
-marketplaces = ["cursor/plugins"]
-install = { "pstack@cursor-plugins" = true }
+marketplaces = { kit-market = "owner/repo, a URL or a local folder" }   # name = source
+plugins      = ["kit-plugin@kit-market"]
 
 [codex]
-marketplaces = [{ source = "openai/plugins", ref = "v2.1.0" }]
-install = { "codex-security" = true }
+marketplaces = { kit-market = "..." }
+plugins      = ["kit-plugin@kit-market"]
+
+[antigravity]
+plugins      = ["a plugin folder, URL or plugin@marketplace"]
 ```
 
-Rules: each capability comes from one place (`nak doctor` flags clashes between plugin contents and my own skills or servers), and if I only want a plugin's skills or server, I take those portable parts instead of the plugin.
+Marketplaces are added before plugins and removed after them. Checked live with a local fixture marketplace: Claude Code's session listed the plugin's skill after `nak apply` and not after `nak undo`, and so did Codex. Antigravity's `agy plugin install` writes only into the real `~/.gemini/config/plugins/`, so it's covered by fast tests and the real-home check, not a scratch run.
+
+Rules: each capability comes from one place (`nak doctor` flags plugin skills that share a name with one of my skills), and if I only want a plugin's skills or server, I take those portable parts instead of the plugin.
 
 ---
 
@@ -786,7 +795,8 @@ Checked: the first run passed on a clean runner with the newest Claude Code and 
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals (checked live: a role set to read-only still wrote a file under a workspace-write parent).
 - Codex runs a hook only after it's trusted (per hook, by hash, in `/hooks`); changing a hook makes it untrusted again. The live tests use `--dangerously-bypass-hook-trust`, meant for automation that vets its hooks.
 - Claude Code on Windows has a `PowerShell` tool beside `Bash`, so `before-shell` matches both and the neutral `shell` tool maps to both.
-- Antigravity ignores `GEMINI_HOME`; its user folder is always `~/.gemini/config/`. Tests use its project scope (`.agents/agents/`, `.agents/hooks.json`) instead.
+- Antigravity ignores `GEMINI_HOME`; its user folder is always `~/.gemini/config/`. Tests use its project scope (`.agents/agents/`, `.agents/hooks.json`, `.agents/mcp_config.json`) instead.
+- `codex exec` refuses MCP tool calls unless the server's tools are approved (`approve: true` in `mcp.yaml`); headless Antigravity may refuse them on permission grounds.
 - Agents with a shell look for things on their own. In tests, Codex and Claude Code found this repo with no skill installed and read the skill file directly, so a reply is never proof that a skill loaded (see [Testing skills](#testing-skills)).
 - Claude Code auto-approves its read-only shell commands (`pwd`, `ls`, `find`, `grep`) even when `--allowedTools` names only others, and even with `--permission-mode dontAsk` (which does deny commands that would ask, such as `cat`). A headless run can't be kept from looking around; check its tool calls instead.
 - Codex's Windows sandbox (`[windows] sandbox = "elevated"`) runs commands as another user that can read the workspace but not the rest of the temp folder. An installed `nak.exe` runs fine; a helper in `%TEMP%` outside the workspace isn't found.

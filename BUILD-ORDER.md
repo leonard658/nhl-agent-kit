@@ -154,11 +154,12 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - Fast tests: 22 doctor/instructions/project. Planted bugs: 21/21.
 
 **Phase 8: MCP + plugins.**
-1. [ ] `mcp.yaml` writers: Claude via `claude mcp add-json --scope user`, Codex block in `config.toml`, Antigravity `mcp_config.json`; env var names only; only nak's servers removed.
-2. [ ] Fixture `kit-echo` (standard-library Python MCP server). Live: each agent calls it and returns the marker.
-3. [ ] A profile's `mcp` section in `nak run` (spike flags first).
-4. [ ] `plugins.toml` through each agent's plugin commands (spike first), with a local fixture marketplace.
-5. [ ] doctor: pending OAuth, plugin/skill clashes; plain MCP tab.
+1. [x] `mcp.yaml` writers (`nak/core/mcp.py`): Claude Code through its CLI as command steps (`nak/core/commands.py`: journaled, undone by the inverse command, since `~/.claude.json` is a busy state file), Codex `[mcp_servers]` in nak's block, Antigravity `mcp_config.json`; env var names only (secret-looking `env` refused); only nak's servers removed; `approve` for Codex (`exec` refuses MCP calls otherwise) and Claude (`permissions.allow`).
+2. [x] Fixture `mcp/kit-echo.py` (standard-library MCP server). Live (`nak/test_live_mcp_plugins.py`): Claude Code and Codex return its marker after `nak apply` and lose it after `nak undo`; Antigravity (project `.agents/mcp_config.json`, since its file can't be moved) calls it; controls clean.
+3. [x] A profile's `mcp` in `nak run` (spiked live: Claude Code `--mcp-config`, Codex `-c mcp_servers…`); Antigravity refuses.
+4. [x] `plugins.toml` through each agent's plugin CLI (`nak/core/plugins.py`; marketplaces before plugins, removed after). Live with a local fixture marketplace: Claude Code's session lists `kit-plugin:kit-plugin-probe` after apply and not after undo; Codex lists `kit-plugin-probe` the same way. Antigravity's `agy plugin install` only writes the real home: fast tests only, plus the real-home check.
+5. [x] doctor: MCP servers that need a one-time sign-in (url without token_env; their live sign-in state isn't readable without running each agent), plugin skills that clash with the kit's names; MCP rows in the Context tab (no separate tab, keeping the TUI plain).
+   - Fast tests: 20 MCP/plugins + 2 doctor. Planted bugs: 21/21.
 
 **End:** one full live run, the proof page, then the real-home check after Nicky approves its plan.
 
