@@ -6,6 +6,7 @@
 #
 # Keys (paths start with ~ and use forward slashes on every OS):
 #   name           display name
+#   prefix         name prefix for skills in agents/<id>/ (`nak new skill --agent`), e.g. "cc-"
 #   cli            command that runs the agent (used by `nak test`, `nak run`, `nak doctor`)
 #   auth           command that reports sign-in without calling a model: exit 0 = signed in,
 #                  anything else = not (`nak agents`, the TUI's Agents tab, the live checks)
@@ -91,6 +92,7 @@
 
 [claude]
 name         = "Claude Code"
+prefix       = "cc-"
 cli          = "claude"
 auth         = "claude auth status --text"    # exit 1 + "Not logged in" when signed out
 skills       = "~/.claude/skills"
@@ -120,6 +122,7 @@ session_tools_always = ["Skill"]              # so the session can still load sk
 
 [codex]
 name         = "Codex"
+prefix       = "cx-"
 cli          = "codex"
 auth         = "codex login status"           # "Logged in using ChatGPT" / "Not logged in" (exit 1)
 skills       = "~/.agents/skills"             # always the real user profile's .agents/skills; $CODEX_HOME/skills is also read
@@ -146,6 +149,7 @@ session_remove = "skills-config"              # checked live 2026-12-14; adding 
 
 [antigravity]
 name         = "Antigravity"
+prefix       = "ag-"
 cli          = "agy"
 auth         = "agy login --status"           # "Signed in as <email> (Google OAuth)"; exit 1 when signed out
 skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI

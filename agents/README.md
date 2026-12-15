@@ -17,7 +17,7 @@ It uses something only one agent has: Claude-only frontmatter, a Codex `agents/o
 
 ## Conventions
 
-- **Prefix names** so they never collide with core skills: `cc-` (Claude Code), `cx-` (Codex), `ag-` (Antigravity).
+- **Prefix names** so they never collide with core skills: `cc-` (Claude Code), `cx-` (Codex), `ag-` (Antigravity). Each agent's prefix is its `prefix` key in `targets.toml`; `nak new skill <name> --agent <agent>` creates the folder here and refuses a name without it.
 - The subfolder name must match the agent's section name in `targets.toml`.
 
 ## How nak uses it

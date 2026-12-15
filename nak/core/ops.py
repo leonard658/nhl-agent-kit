@@ -546,6 +546,14 @@ def fork(check: dict) -> dict:
     return vendor.fork(load(), check)
 
 
+# ---------------------------------------------------------------- nak new (scaffolds)
+
+def new_skill(name: str, agent: str | None = None, description: str | None = None) -> dict:
+    """core/<name>/ (or agents/<agent>/<name>/) with SKILL.md + tests.yaml; commits nothing."""
+    from nak.core import author
+    return author.new_skill(load(), name, agent, description)
+
+
 def outdated() -> dict:
     from nak.core import vendor
     return {"skills": vendor.outdated(load())}

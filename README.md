@@ -214,7 +214,7 @@ All three agents read the same `SKILL.md` format (the Agent Skills open standard
 - Link modes: a symlink; on Windows without Developer Mode, a directory junction (same effect, no special rights); `--copy` as a last resort, or for tools that won't follow links. A copy holds a `.nak-copy` marker with its source and content hash, and is refreshed when the skill changes.
 - Agents that read the same folder (e.g. `~/.agents/skills`) share one link.
 
-**Writing skills:**
+**Writing skills:** `nak new skill <name>` starts one: it checks the name against every skill, role and lock entry, writes `SKILL.md` and a `tests.yaml` template, and confirms the folder loads.
 
 - Core skills must not assume a specific agent.
 - Scripts inside skills use relative paths and plain bash or Python.
@@ -725,6 +725,7 @@ nak/
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
 | `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
 | `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
+| `nak new skill <name> [--agent a] [--description …]` | Scaffold `core/<name>/` (or `agents/<a>/<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
 | `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
 | `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
 | `nak patch <skill> [--save \| --discard \| --remove] [--yes]` | Edit a vendor skill as a patch: copy to edit, then save it as `patches/<skill>.patch` and commit (no push) |

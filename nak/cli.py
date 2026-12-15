@@ -491,6 +491,18 @@ def cmd_fork(args):
                   f"{r['to']} is yours now; {r['commit_note']}. nak apply relinks it.")
 
 
+def cmd_new(args):
+    from nak.core import ops
+    if args.kind == "skill":
+        d = ops.new_skill(args.name, args.agent, args.description)
+        steps = ["fill in SKILL.md (start with the description) and tests.yaml",
+                 f"nak test {d['name']}", f"nak enable {d['name']}, or leave it in the library for help",
+                 "nak plan, then nak apply", "commit it"]
+        text = [f"created {d['path']}/ (SKILL.md, tests.yaml)"] + [f"  {i}. {t}" for i, t in enumerate(steps, 1)]
+        return Result(d, "\n".join(text))
+    raise NakError("bad_usage", f"unknown kind '{args.kind}'", EXIT_USAGE)
+
+
 def cmd_outdated(args):
     from nak.core import ops
     d = ops.outdated()
@@ -581,7 +593,7 @@ def cmd_tui(args):
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "guide": cmd_guide, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
-         "patch": cmd_patch, "fork": cmd_fork,
+         "patch": cmd_patch, "fork": cmd_fork, "new": cmd_new,
          "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook,
          "doctor": cmd_doctor}
 
@@ -596,6 +608,15 @@ def _plan_args(p, prune_help):
 
 def _yes(p):
     p.add_argument("--yes", "-y", action="store_true", help="apply without asking")
+
+
+def _new_args(p):
+    kinds = p.add_subparsers(dest="kind", required=True, metavar="KIND")
+    sk = kinds.add_parser("skill", help="core/<name>/ (or agents/<agent>/<name>/) with SKILL.md and tests.yaml",
+                          parents=[common_options(True)])
+    sk.add_argument("name")
+    sk.add_argument("--agent", help="a skill only this agent can use (name needs its prefix, e.g. cc-)")
+    sk.add_argument("--description", help="one line: what it does, then when to use it")
 
 
 PRUNE_HELP = "also remove links left in folders of agents dropped from targets.toml"
@@ -645,6 +666,7 @@ COMMANDS = {
                     g.add_argument("--remove", action="store_true", help="drop the patch: back to upstream's files"),
                     _yes(p))),
     "fork":      ("Move a vendor skill into core/ to make it your own", lambda p: (p.add_argument("skill"), _yes(p))),
+    "new":       ("Scaffold a new skill", lambda p: _new_args(p)),
     "audit":     ("Security checks", lambda p: (
                     p.add_argument("skill", nargs="?", help="a skill name or a folder"),
                     p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),

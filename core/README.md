@@ -25,6 +25,8 @@ nak's own working skills (`skill-scout`, for importing and adapting other people
 
 `kit-canary/` is a test fixture, not a real skill. When asked for the "kit canary check" it replies `KIT-CANARY-OK kit-canary v1`, which proves a skill reached an agent and loaded. Use it to test `nak` (sync, profiles, `help`, `nak test`, deprecate) while it's being built. Its description is narrow so it never fires in real work.
 
+Start a new skill with `nak new skill <name> --description "…"`: it checks the name is free and writes `SKILL.md` plus a `tests.yaml` template here.
+
 ## Conventions
 
 - **Agent-neutral.** No agent-specific tool names, syntax or features. If a skill only works in one agent, it belongs in `agents/<agent>/`.
