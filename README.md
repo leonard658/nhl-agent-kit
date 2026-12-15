@@ -794,6 +794,7 @@ Checked: the first run passed on a clean runner with the newest Claude Code and 
 - Agents move their folders on upgrades. CI catches it.
 - Codex roles can't limit tools; a Codex role always has the parent session's sandbox and approvals (checked live: a role set to read-only still wrote a file under a workspace-write parent).
 - Codex runs a hook only after it's trusted (per hook, by hash, in `/hooks`); changing a hook makes it untrusted again. The live tests use `--dangerously-bypass-hook-trust`, meant for automation that vets its hooks.
+- Codex's elevated Windows sandbox (`[windows] sandbox = "elevated"`) is set up once per `CODEX_HOME` through a UAC prompt. The live checks and `nak test` therefore share one Codex home, `~/.nak-test/codex-home`: set up once, cleared between runs except for that setup, and without the sign-in copy between runs. A fresh scratch home per test meant a popup per test.
 - Claude Code on Windows has a `PowerShell` tool beside `Bash`, so `before-shell` matches both and the neutral `shell` tool maps to both.
 - Antigravity ignores `GEMINI_HOME`; its user folder is always `~/.gemini/config/`. Tests use its project scope (`.agents/agents/`, `.agents/hooks.json`, `.agents/mcp_config.json`) instead.
 - `codex exec` refuses MCP tool calls unless the server's tools are approved (`approve: true` in `mcp.yaml`); headless Antigravity may refuse them on permission grounds.
