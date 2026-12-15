@@ -179,7 +179,7 @@ def test_log_skill_use(fake_repo, fake_home):
 def test_session_check_says_what_is_pending(fake_repo, fake_home):
     shutil.copytree(REPO / "hooks", fake_repo / "hooks", dirs_exist_ok=True)
     code, out, err = run(fake_repo, "session-check", "claude", "session-start", {}, "exit2")
-    assert code == 0 and "aren't applied on this machine yet" in out, err
+    assert code == 0 and out.startswith("nak: ") and "not applied on this machine" in out, err
 
 
 def test_cli_hook_command(fake_repo, monkeypatch, capsys):

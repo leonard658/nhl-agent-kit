@@ -139,6 +139,8 @@ class NakApp(App):
                 yield ProfilesTable(id="profiles-table", cursor_type="row")
             with TabPane("History", id="history"):
                 yield HistoryTable(id="history-table", cursor_type="row")
+            with TabPane("Context", id="context"):
+                yield DataTable(id="context-table", cursor_type="row")
             with TabPane("Launch", id="launch"):
                 with Horizontal():
                     with Vertical(id="launch-left"):
@@ -158,6 +160,7 @@ class NakApp(App):
         self.query_one("#agents-table", DataTable).add_columns("agent", "status", "linked / active", "skills folder")
         self.query_one("#profiles-table", DataTable).add_columns("", "profile", "skills")
         self.query_one("#history-table", DataTable).add_columns("when", "status", "linked", "removed", "")
+        self.query_one("#context-table", DataTable).add_columns("agent", "kind", "name", "from")
         self.reload()
         self.load_agents()
         if self.poll:
@@ -196,7 +199,21 @@ class NakApp(App):
         self.fill_skills()
         self.fill_profiles()
         self.fill_history()
+        self.fill_context()
         self.fill_launch_choices()
+
+    def fill_context(self):
+        """What each agent gets: the kit's skills, roles, hooks, instructions and built-in
+        settings, and the current project's own items (read-only)."""
+        t = self.query_one("#context-table", DataTable)
+        t.clear()
+        try:
+            rows = ops.context()["rows"]
+        except CoreError as e:
+            self.fail(e)
+            return
+        for r in rows:
+            t.add_row(r["agent"], r["kind"], r["name"], r["source"])
 
     def refresh_preview(self):
         plan = self.query_one("#plan", Static)
@@ -275,7 +292,7 @@ class NakApp(App):
             t.add_row(r["name"], r["state"], f"{r['linked']} / {r['active']}", r["skills_folder"], key=r["id"])
 
     FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "profiles": "#profiles-table",
-             "history": "#history-table", "launch": "#launch-agent"}
+             "history": "#history-table", "context": "#context-table", "launch": "#launch-agent"}
 
     @on(TabbedContent.TabActivated)
     def _tab_opened(self, event: TabbedContent.TabActivated):

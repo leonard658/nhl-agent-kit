@@ -12,7 +12,7 @@ from nak.cli import COMMANDS, EXIT_NOT_BUILT
 ARGS = {"show": ["kit-canary"], "enable": ["kit-canary"], "disable": ["kit-canary"],
         "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["./no-such-folder", "--skill", "x"],
         "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary", "--agent", "no-such-agent"],   # never starts a real agent
-        "deprecate": ["kit-canary"], "restore": ["kit-canary"]}
+        "deprecate": ["kit-canary"], "doctor": ["--quick"], "restore": ["kit-canary"]}
 
 
 def test_version(nak):
@@ -36,11 +36,14 @@ def test_json_before_the_command_is_kept(nak, fake_repo):
     assert json.loads(out)["command"] == "plan"
 
 
-def test_unbuilt_command_exit_code_and_message(nak):
-    code, out, err = nak("doctor")
-    assert code == EXIT_NOT_BUILT == 3          # literal 3: the documented contract, not just the constant
-    assert out == ""
-    assert "not built yet" in err
+def test_unbuilt_command_exit_code_and_message():
+    """Every command is built now; the contract for one that isn't still holds."""
+    import argparse
+    from nak.cli import NakError, not_built
+    with pytest.raises(NakError) as e:
+        not_built(argparse.Namespace(command="future"))
+    assert e.value.exit_code == EXIT_NOT_BUILT == 3      # literal 3: the documented contract
+    assert "not built yet" in e.value.message
 
 
 def test_bare_nak_is_the_tui(nak):

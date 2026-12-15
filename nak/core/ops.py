@@ -55,7 +55,10 @@ def list_skills(which: str | None = None) -> dict:
             row["deprecated"] = retire.read_info(s.path)
         rows.append(row)
     rows.sort(key=lambda r: r["name"])
-    return {"profile": st.profile, "skills": rows, "problems": _problems(st)}
+    proj = project_items() if which in (None, "enabled") else {"root": None, "items": []}
+    project = [i for i in proj["items"] if i["kind"] == "skill"]
+    return {"profile": st.profile, "skills": rows, "project": project, "project_root": proj["root"],
+            "problems": _problems(st)}
 
 
 def show(name: str) -> dict:
@@ -495,6 +498,63 @@ def vendor_take(c, force: bool = False) -> dict:
 def outdated() -> dict:
     from nak.core import vendor
     return {"skills": vendor.outdated(load())}
+
+
+# ---------------------------------------------------------------- doctor / context / project scope
+
+def doctor(mode: str = "full") -> dict:
+    """Health checks (nak/core/doctor.py). mode: full | quick | ci."""
+    from nak.core import doctor as doctormod
+    from nak.core import state as statemod
+    try:
+        st = load()
+    except CoreError as e:
+        return {"mode": mode, "ok": False, "errors": 1, "warnings": 0, "snapshot": False,
+                "checks": [{"name": "repo", "level": "error", "message": e.message}]}
+    return doctormod.run(st, mode)
+
+
+def project_items(cwd: Path | None = None) -> dict:
+    from nak.core import project
+    return project.items(cwd or Path.cwd())
+
+
+def context(cwd: Path | None = None) -> dict:
+    """What each agent gets: the kit's skills, roles, hooks, instructions and built-in
+    settings, plus the current project's own items (read-only)."""
+    from nak.core import hooks as hooksmod
+    from nak.core import roles as rolesmod
+    from nak.core import wants
+    st = load()
+    rows = []
+    for a in st.agents:
+        rows += [{"agent": a, "kind": "skill", "name": s.name, "source": "kit"} for s in st.active[a]]
+    for r in rolesmod.load_roles(st, []):
+        for a in st.agents:
+            if r.agents is None or a in r.agents:
+                rows.append({"agent": a, "kind": "role", "name": r.name, "source": "kit"})
+    for h in hooksmod.load_hooks(st.repo, []):
+        if not h.enabled:
+            continue
+        for a, agent in st.agents.items():
+            if (h.agents is None or a in h.agents) and h.event in (agent.config.get("hook_events") or {}):
+                rows.append({"agent": a, "kind": "hook", "name": f"{h.name} ({h.event})", "source": "kit"})
+    g = st.repo / "instructions" / "global.md"
+    if g.is_file() and g.read_text(encoding="utf-8").strip():
+        for a, agent in st.agents.items():
+            if agent.config.get("import"):
+                rows.append({"agent": a, "kind": "instructions", "name": "instructions/global.md", "source": "kit"})
+    for a, pol in wants.builtins_policy(st, []).items():
+        for n, v in sorted((pol.get("overrides") or {}).items()):
+            rows.append({"agent": a, "kind": "built-in", "name": f"{n} = {v}", "source": "kit"})
+        for n in pol.get("disable") or []:
+            rows.append({"agent": a, "kind": "built-in", "name": f"{n} = off", "source": "kit"})
+    proj = project_items(cwd)
+    for i in proj["items"]:
+        for a in i["agents"]:
+            rows.append({"agent": a, "kind": i["kind"], "name": i["name"], "source": "project"})
+    rows.sort(key=lambda r: (r["agent"], r["source"], r["kind"], r["name"]))
+    return {"rows": rows, "project_root": proj["root"]}
 
 
 # ---------------------------------------------------------------- deprecate / restore

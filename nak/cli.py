@@ -148,6 +148,9 @@ def cmd_list(args):
         fmt = "  ".join(f"{{:<{x}}}" for x in w)
         text = "\n".join([f"profile: {d['profile']}", fmt.format(*heads).rstrip()]
                          + [fmt.format(*r).rstrip() for r in rows])
+        if d.get("project"):
+            text += f"\n[project] {d['project_root']} (the project's own; nak never changes them):"
+            text += "".join(f"\n  {i['name']:<24} {','.join(i['agents']):<20} {i['path']}" for i in d["project"])
     return Result(d, text)
 
 
@@ -466,6 +469,16 @@ def cmd_hook(args):
     raise SystemExit(code)
 
 
+def cmd_doctor(args):
+    from nak.core import ops
+    mode = "quick" if args.quick else ("ci" if args.ci else "full")
+    d = ops.doctor(mode)
+    mark = {"ok": "ok  ", "warn": "WARN", "error": "FAIL"}
+    lines = [f"{mark[c['level']]}  {c['name']:<7} {c['message']}" for c in d["checks"]]
+    lines.append(f"{d['errors']} error(s), {d['warnings']} warning(s)")
+    return Result(d, "\n".join(lines), EXIT_OK if d["ok"] else EXIT_ERROR)
+
+
 TUI_VERSION = "8.2.8"            # the Textual version the TUI is tested with (pyproject's nak[tui])
 
 
@@ -486,7 +499,8 @@ def cmd_tui(args):
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
-         "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook}
+         "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook,
+         "doctor": cmd_doctor}
 
 
 # ---------------------------------------------------------------- parser

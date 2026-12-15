@@ -533,7 +533,17 @@ def apply_locked(p: Plan) -> dict:
     rec["status"] = "applied"
     _write_journal(rec)
     _prune()
+    _snapshot(p.repo)
     return rec
+
+
+def _snapshot(repo: Path):
+    """The local snapshot nak doctor compares with. Never fails an apply or undo."""
+    try:
+        from nak.core import doctor, state
+        doctor.take_snapshot(state.load(repo), with_versions=False)
+    except Exception:
+        pass
 
 
 def _log(rec: dict, op: dict):
@@ -634,4 +644,5 @@ def undo() -> dict:
         todo["status"] = "undone"
         todo["undone_at"] = _new_id()
         _write_journal(todo)
+        _snapshot(repo)
         return todo

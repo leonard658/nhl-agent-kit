@@ -12,6 +12,10 @@ agent takes it (agents are data):
                                        [skills.bundled] enabled
                     missing            the agent has no control; its section is ignored (warning)
 
+  instructions/global.md  targets.toml `instructions` and `import`: "@{path}"-style
+                  templates add one import line to the agent's instructions file; "copy"
+                  writes the text in a marked block (Codex can't import). An empty or
+                  missing global.md writes nothing, and nak's own line or block comes out.
   roles/*.md      targets.toml `agents`, `agent_format` (nak/core/roles.py): one generated
                   file per agent; nak removes its own files no role wants any more
   hooks/hooks.yaml targets.toml `hooks`, `hooks_format`, `hook_events` (nak/core/hooks.py)
@@ -27,7 +31,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from nak.core.files import BlockWant, JsonWant
+from nak.core.files import BlockWant, JsonWant, LineWant, TextWant
 from nak.core.state import Problem, State
 
 OVERRIDES = ("on", "name-only", "user-invocable-only", "off")
@@ -184,13 +188,36 @@ def _permission_wants(st: State, problems: list[Problem], out: dict):
                                                                 f"{'a .json object' if how == 'json' else 'a .toml file'}", f))
 
 
+# ---------------------------------------------------------------- instructions/global.md
+
+def _instruction_wants(st: State, problems: list[Problem], out: dict):
+    g = st.repo / "instructions" / "global.md"
+    text = g.read_text(encoding="utf-8") if g.is_file() else ""
+    if not text.strip():
+        return                                              # empty means untouched
+    for agent_id, agent in st.agents.items():
+        target, how = agent.paths.get("instructions"), agent.config.get("import")
+        if target is None or not how:
+            continue
+        if how == "copy":
+            out["text_wants"].append(TextWant(target, agent_id, text))
+        elif "{path}" in how:
+            out["line_wants"].append(LineWant(target, agent_id, how.replace("{path}", g.resolve().as_posix()),
+                                              "instructions"))
+        else:
+            problems.append(Problem("error", "bad_targets", f"targets.toml [{agent_id}] import must be a template "
+                                                            "with {path} or \"copy\""))
+
+
 # ---------------------------------------------------------------- entry point
 
 def collect(st: State) -> tuple[dict, list[Problem]]:
     from nak.core import hooks, roles
-    out = {"json_wants": [], "block_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {}}
+    out = {"json_wants": [], "block_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {},
+           "text_wants": []}
     problems: list[Problem] = []
     _builtins_wants(st, problems, out)
+    _instruction_wants(st, problems, out)
     fw, managed = roles.role_wants(st, problems)
     out["file_wants"] += fw
     out["managed_dirs"].update(managed)
