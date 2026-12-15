@@ -1,6 +1,6 @@
 # vendor/
 
-Skills downloaded from other people's repos. **Never edit anything here by hand.** Only `nak add` and `nak update` write to this folder.
+Skills downloaded from other people's repos. **Never edit anything here by hand.** Only `nak add`, `nak update`, `nak patch` and `nak fork` write to this folder.
 
 ## Layout
 
@@ -26,8 +26,8 @@ nak add <owner/repo> --skill <path> [--ref <branch|tag|commit>] [--agents claude
 
 ## Changing a vendor skill
 
-- Small tweak: write `patches/<skill>.patch`; it is reapplied after every update.
-- Bigger change: fork it into `core/` and remove its lock entry.
+- Small tweak: `nak patch <skill>`, edit the copy, `nak patch <skill> --save`. The patch goes in `patches/` and is reapplied after every update.
+- Bigger change: `nak fork <skill>` moves it into `core/` (same name) and removes its lock entry and patch.
 
 ## How nak uses it
 

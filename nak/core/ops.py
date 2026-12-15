@@ -492,7 +492,39 @@ def vendor_take(c, force: bool = False) -> dict:
     if c.tests and c.tests.get("passed") is False and not force:
         raise CoreError("tests_failed", f"the new version of {c.name} failed nak test; nothing changed "
                                         "(--force takes it anyway)")
-    return vendor.take(load(), c)
+    r = vendor.take(load(), c)
+    if c.kind == "patch":
+        vendor.patch_finish(c.name, c.entry.hash)
+    return r
+
+
+def patch_start(name: str) -> dict:
+    """Copy a vendor skill to ~/.local/state/nak/patch/<skill>/ for editing."""
+    from nak.core import vendor
+    return vendor.patch_start(load(), name)
+
+
+def patch_discard(name: str) -> dict:
+    from nak.core import vendor
+    return vendor.patch_discard(name)
+
+
+def patch_check(name: str, remove: bool = False):
+    """The edited copy (or, with remove, upstream unchanged) as a patch: diff and audit of the
+    result. Writes nothing in the repo; vendor_take saves it."""
+    from nak.core import vendor
+    return vendor.prepare_patch(load(), name, remove)
+
+
+def fork_check(name: str) -> dict:
+    from nak.core import vendor
+    return vendor.fork_check(load(), name)
+
+
+def fork(check: dict) -> dict:
+    """Move a checked vendor skill into core/ (or agents/<agent>/) and commit (no push)."""
+    from nak.core import vendor
+    return vendor.fork(load(), check)
 
 
 def outdated() -> dict:

@@ -1,10 +1,13 @@
-"""Downloaded skills: nak add, nak outdated, nak update. Treated like package dependencies.
+"""Downloaded skills: nak add, outdated, update, patch and fork. Treated like package dependencies.
 
     c = vendor.prepare_add(st, "github.com/acme/skills", "skills/fx")   # fetch, audit; writes nothing in the repo
     vendor.take(st, c)                                                  # copy into vendor/, lock, commit
 
     c = vendor.prepare_update(st, "fx")         # fetch, patch, diff, audit (and the caller runs nak test)
     vendor.take(st, c)
+
+    vendor.patch_start(st, "fx"); c = vendor.prepare_patch(st, "fx"); vendor.take(st, c)
+    vendor.fork(st, vendor.fork_check(st, "fx"))      # vendor/<o>/fx -> core/fx, lock entry gone
 
 Upstream repos are mirrored under ~/.cache/nak/repos/ (git clone --mirror; `git remote
 update` to refresh). A skill is exported from a commit with `git archive` (line endings
@@ -13,14 +16,16 @@ patches/<skill>.patch, if the lock names one. The patch is a unified diff with p
 relative to the skill folder (a/SKILL.md), applied with `git apply -p1`.
 
 take() runs under nak's lock, refuses if vendor/ or skills.lock changed since the
-candidate was prepared, and commits only the skill's folder and skills.lock. It never
-pushes.
+candidate was prepared, and commits only the skill's folder and skills.lock (plus the
+patch file, for a patch). It never pushes. fork() moves a vendor skill into core/ (or
+agents/<agent>/ for a single-agent scope) and drops its lock entry and patch.
 """
 from __future__ import annotations
 
 import difflib
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -106,11 +111,27 @@ def git(*args, cwd: Path | None = None, check=True, binary=False) -> subprocess.
     return r
 
 
-def fetch(src: Source) -> Path:
-    """Mirror of the source repo, brought up to date."""
+def _mirror_path(src: Source) -> Path:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", src.source).strip("_")[:80] + "-" + \
         hashlib.sha256(src.url.encode()).hexdigest()[:8]
-    d = cache_dir() / slug
+    return cache_dir() / slug
+
+
+def mirror_with(src: Source, sha: str) -> Path:
+    """A mirror that holds commit sha: the cached one if it already has it (no network), else fetched."""
+    d = _mirror_path(src)
+    if (d / "HEAD").is_file() and git("-C", str(d), "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0:
+        return d
+    d = fetch(src)
+    if git("-C", str(d), "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode != 0:
+        raise VendorError("ref_gone", f"the pinned commit {sha[:12]} is gone upstream (history rewritten); "
+                                      "nak update takes a new one")
+    return d
+
+
+def fetch(src: Source) -> Path:
+    """Mirror of the source repo, brought up to date."""
+    d = _mirror_path(src)
     if (d / "HEAD").is_file():
         r = git("-C", str(d), "remote", "update", "--prune", check=False)
         if r.returncode != 0:
@@ -163,7 +184,7 @@ def export(mirror: Path, sha: str, path: str, dest: Path):
 
 @dataclass
 class Candidate:
-    kind: str                           # "add" | "update"
+    kind: str                           # "add" | "update" | "patch"
     name: str
     entry: lockmod.Entry                # the lock entry it would write
     folder: Path                        # the new content (patched), in a temp dir
@@ -175,6 +196,8 @@ class Candidate:
     vendor_hash: str | None = None      # the vendor folder's hash when prepared
     note: str = ""
     tests: dict | None = None           # filled in by the caller (ops) for updates
+    patch_bytes: bytes | None = None    # kind "patch": the new patch file's content (b"" = remove it)
+    patch_rel: str = ""                 # kind "patch": that file, relative to the repo
 
     @property
     def counts(self) -> dict:
@@ -189,7 +212,9 @@ class Candidate:
                 "old": self.old.to_dict() if self.old else None, "diff": self.diff,
                 "findings": [f.to_dict() for f in self.findings], "counts": self.counts,
                 "blocked": self.blocked, "note": self.note, "tests": self.tests,
-                "dest": f"vendor/{self.entry.owner}/{self.name}"}
+                "dest": f"vendor/{self.entry.owner}/{self.name}",
+                **({"patch": self.patch_rel, "patch_text": self.patch_bytes.decode("utf-8", "replace")}
+                   if self.kind == "patch" else {})}
 
     def discard(self):
         shutil.rmtree(self.work, ignore_errors=True)
@@ -331,8 +356,10 @@ def take(st: State, c: Candidate, commit: bool = True) -> dict:
             raise VendorError("stale", "skills.lock changed since this was checked; run it again")
         if c.kind == "add" and dest.exists():
             raise VendorError("exists", f"{rel} appeared since this was checked")
-        if c.kind == "update" and lockmod.content_hash(dest) != c.vendor_hash:
+        if c.kind in ("update", "patch") and lockmod.content_hash(dest) != c.vendor_hash:
             raise VendorError("stale", f"{rel} changed since this was checked; run it again")
+        patch_file = st.repo / c.patch_rel if c.kind == "patch" else None
+        old_patch = patch_file.read_bytes() if patch_file is not None and patch_file.is_file() else None
         backup = None
         if dest.exists():
             backup = c.work / "old"
@@ -340,6 +367,12 @@ def take(st: State, c: Candidate, commit: bool = True) -> dict:
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(c.folder, dest)
+            if patch_file is not None:
+                if c.patch_bytes:
+                    patch_file.parent.mkdir(exist_ok=True)
+                    patch_file.write_bytes(c.patch_bytes)
+                else:
+                    patch_file.unlink(missing_ok=True)
             entries = lockmod.read(st.repo)
             entries[c.name] = c.entry
             lockmod.write(st.repo, entries)
@@ -347,6 +380,11 @@ def take(st: State, c: Candidate, commit: bool = True) -> dict:
             shutil.rmtree(dest, ignore_errors=True)
             if backup is not None:
                 shutil.move(str(backup), str(dest))
+            if patch_file is not None:
+                if old_patch is None:
+                    patch_file.unlink(missing_ok=True)
+                else:
+                    patch_file.write_bytes(old_patch)
             if c.lock_text:
                 (st.repo / lockmod.FILE).write_text(c.lock_text, encoding="utf-8", newline="\n")
             else:
@@ -354,7 +392,10 @@ def take(st: State, c: Candidate, commit: bool = True) -> dict:
             raise
     out = {"skill": c.name, "dest": rel, "ref": c.entry.ref, "committed": None, "commit_note": ""}
     if commit:
-        out["committed"], out["commit_note"] = _commit(st.repo, [rel, lockmod.FILE], _message(c))
+        rels = [rel, lockmod.FILE]
+        if patch_file is not None:
+            rels.append(patch_file.relative_to(st.repo).as_posix())
+        out["committed"], out["commit_note"] = _commit(st.repo, rels, _message(c))
     c.discard()
     return out
 
@@ -363,6 +404,8 @@ def _message(c: Candidate) -> str:
     short = c.entry.ref[:12]
     if c.kind == "add":
         return f"vendor: add {c.name} from {c.entry.source} at {short}"
+    if c.kind == "patch":
+        return f"patches: {'update' if c.patch_bytes else 'remove'} {c.name}.patch"
     return f"vendor: update {c.name} to {short} (was {c.old.ref[:12]})"
 
 
@@ -370,6 +413,8 @@ def _commit(repo: Path, rels: list[str], message: str) -> tuple[str | None, str]
     inside = git("-C", str(repo), "rev-parse", "--is-inside-work-tree", check=False)
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         return None, "not a git checkout; nothing committed"
+    # a path that's gone now and was never tracked can't be staged (git: pathspec did not match)
+    rels = [r for r in rels if (repo / r).exists() or git("-C", str(repo), "ls-files", "--", r).stdout.strip()]
     git("-C", str(repo), "add", "-A", "--", *rels)
     r = git("-C", str(repo), "commit", "--quiet", "-m", message, "--", *rels, check=False)
     if r.returncode != 0:
@@ -421,3 +466,222 @@ def outdated(st: State) -> list[dict]:
                            detail=f"{n.stdout.strip()} commit(s) touch this skill")
         rows.append(row)
     return rows
+
+
+# ---------------------------------------------------------------- patch (small local edits)
+#
+#   vendor.patch_start(st, "fx")            # editable copy at ~/.local/state/nak/patch/fx/
+#   c = vendor.prepare_patch(st, "fx")      # diff the copy against upstream -> a Candidate
+#   vendor.take(st, c)                      # writes patches/fx.patch, vendor/, skills.lock; commits
+#
+# The patch is always computed against upstream's own files at the pinned commit, so it
+# holds every local change (old and new), and `nak update` can reapply it.
+
+def patch_dir() -> Path:
+    from nak.core.plan import state_dir
+    return state_dir() / "patch"
+
+
+def _locked(st: State, name: str) -> lockmod.Entry:
+    entries = lockmod.read(st.repo)
+    if name not in entries:
+        if name in st.skills or name in st.deprecated:
+            raise VendorError("not_vendor", f"'{name}' isn't a downloaded skill (no skills.lock entry); "
+                                            "edit it in place")
+        raise VendorError("unknown_skill", f"no skill named '{name}' in skills.lock")
+    if name in st.deprecated:
+        raise VendorError("deprecated_skill", f"'{name}' is deprecated; nak restore {name} first")
+    e = entries[name]
+    if not e.folder(st.repo).is_dir():
+        raise VendorError("missing", f"vendor/{e.owner}/{name} is gone; it's still in skills.lock")
+    return e
+
+
+def _meta(name: str) -> Path:
+    return patch_dir() / f"{name}.json"
+
+
+def patch_start(st: State, name: str) -> dict:
+    """Copy the vendor skill (with its current patch) to a folder you edit freely."""
+    e = _locked(st, name)
+    work = patch_dir() / name
+    if work.exists():
+        raise VendorError("editing", f"{name} is already being edited in {work}; "
+                                     f"nak patch {name} --save or --discard")
+    folder = e.folder(st.repo)
+    have = lockmod.content_hash(folder)
+    work.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder, work)
+    _meta(name).write_text(json.dumps({"ref": e.ref, "vendor_hash": have}), encoding="utf-8")
+    note = ""
+    if have != e.hash:
+        note = (f"vendor/{e.owner}/{name} was edited by hand; the copy keeps those edits, "
+                "and saving turns them into the patch")
+    return {"skill": name, "path": str(work), "patch": e.patch, "note": note}
+
+
+def patch_discard(name: str) -> dict:
+    work, meta = patch_dir() / name, _meta(name)
+    if not work.exists() and not meta.exists():
+        raise VendorError("not_editing", f"{name} isn't being edited (nak patch {name} starts)")
+    shutil.rmtree(work, ignore_errors=True)
+    meta.unlink(missing_ok=True)
+    return {"skill": name, "discarded": str(work)}
+
+
+def patch_finish(name: str, saved_hash: str):
+    """After a saved patch: drop the editable copy if it's what was saved (not after --remove)."""
+    work = patch_dir() / name
+    if work.is_dir() and lockmod.content_hash(work) == saved_hash:
+        shutil.rmtree(work, ignore_errors=True)
+        _meta(name).unlink(missing_ok=True)
+
+
+def _tree(folder: Path) -> str:
+    git("add", "-A", cwd=folder)
+    return git("write-tree", cwd=folder).stdout.strip()
+
+
+def _make_patch(upstream: Path, edited: Path, scratch: Path) -> bytes:
+    """A git-apply -p1 patch (a/<file>, b/<file>) turning upstream into edited. b"" if equal."""
+    shutil.copytree(upstream, scratch)
+    git("init", "-q", cwd=scratch)
+    before = _tree(scratch)
+    for p in scratch.iterdir():
+        if p.name != ".git":
+            shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+    for p in edited.iterdir():
+        if p.name == ".git":
+            continue
+        (shutil.copytree if p.is_dir() and not p.is_symlink() else shutil.copy2)(p, scratch / p.name)
+    after = _tree(scratch)
+    r = git("diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-renames",
+            "--src-prefix=a/", "--dst-prefix=b/", before, after, cwd=scratch, binary=True)
+    return r.stdout
+
+
+def prepare_patch(st: State, name: str, remove: bool = False) -> Candidate:
+    """Diff the edited copy (or, with remove, upstream itself) against upstream's files at the
+    pinned commit, check the patch rebuilds the copy, and audit the result. Writes nothing in
+    the repo."""
+    e = _locked(st, name)
+    work_copy = patch_dir() / name
+    started = None
+    if not remove:
+        if not work_copy.is_dir():
+            raise VendorError("not_editing", f"{name} isn't being edited; nak patch {name} makes a copy to edit")
+        try:
+            started = json.loads(_meta(name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise VendorError("not_editing", f"{work_copy} has no record of when it started; "
+                                             f"nak patch {name} --discard and start again") from None
+    folder = e.folder(st.repo)
+    have = lockmod.content_hash(folder)
+    if started and (started.get("ref") != e.ref or started.get("vendor_hash") != have):
+        raise VendorError("stale", f"vendor/{e.owner}/{name} changed since you started editing (an update?); "
+                                   f"saving would undo that. Copy your edits aside, nak patch {name} --discard, "
+                                   "and start again")
+    mirror = mirror_with(source_of(e), e.ref)
+    tmp = Path(tempfile.mkdtemp(prefix="nak-patch-"))
+    try:
+        upstream = tmp / "upstream"
+        export(mirror, e.ref, e.path, upstream)
+        edited = upstream if remove else work_copy
+        if not (edited / "SKILL.md").is_file():
+            raise VendorError("not_a_skill", f"{edited} has no SKILL.md")
+        if _skill_name(edited) != name:
+            raise VendorError("renamed", f"the copy's SKILL.md renames the skill; a patch can't rename. "
+                                         f"Fork it instead (nak fork {name})")
+        text = _make_patch(upstream, edited, tmp / "scratch")
+        new = tmp / "new"
+        export(mirror, e.ref, e.path, new)
+        rel = e.patch or f"patches/{name}.patch"
+        if text:
+            (tmp / "p.patch").write_bytes(text)
+            _apply_patch(tmp / "p.patch", new)
+            if lockmod.content_hash(new) != lockmod.content_hash(edited):
+                raise VendorError("patch_roundtrip", "the patch doesn't rebuild your copy exactly "
+                                                     "(empty folders or symlinks?); nothing changed")
+        entry = lockmod.Entry(name, e.source, e.path, e.ref, lockmod.content_hash(new), e.owner, e.track,
+                              rel if text else None, e.agents, dict(e.extra))
+        c = Candidate("patch", name, entry, new, tmp, e, lock_text=_lock_text(st.repo), vendor_hash=have,
+                      patch_bytes=text, patch_rel=rel)
+        c.diff = _diff(folder, new)
+        c.findings = auditmod.audit_folder(new)
+        same_file = (st.repo / rel).read_bytes() == text if (st.repo / rel).is_file() else not text
+        if entry.hash == have and entry.patch == e.patch and same_file:
+            c.note = "no changes"
+        return c
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+# ---------------------------------------------------------------- fork (make it your own)
+
+def fork_check(st: State, name: str) -> dict:
+    """Where a vendor skill would move and what goes with it. Writes nothing."""
+    e = _locked(st, name)
+    if e.agents and len(e.agents) > 1:
+        raise VendorError("fork_scoped", f"{name} is limited to {', '.join(e.agents)} in skills.lock; a skill of "
+                                         "your own goes to every agent (core/) or to one (agents/<agent>/)")
+    dest = f"agents/{e.agents[0]}/{name}" if e.agents else f"core/{name}"
+    if (st.repo / dest).exists():
+        raise VendorError("exists", f"{dest} already exists")
+    folder = e.folder(st.repo)
+    have = lockmod.content_hash(folder)
+    notes = []
+    if have != e.hash:
+        notes.append("the vendor folder was edited by hand; the fork keeps those edits")
+    if e.patch:
+        notes.append(f"its patch is already in the files; {e.patch} is removed")
+    if not (folder / "tests.yaml").is_file():
+        notes.append("it has no tests.yaml; add one and run nak test")
+    findings = auditmod.audit_folder(folder)
+    counts = auditmod.summary(findings)
+    return {"skill": name, "from": f"vendor/{e.owner}/{name}", "to": dest, "source": e.source, "ref": e.ref,
+            "patch": e.patch, "notes": notes, "findings": [f.to_dict() for f in findings],
+            "counts": counts, "blocked": counts["block"] > 0,
+            "lock_text": _lock_text(st.repo), "vendor_hash": have}
+
+
+def fork(st: State, check: dict, commit: bool = True) -> dict:
+    """Move a checked vendor skill into core/ (or agents/<agent>/), drop its lock entry and
+    patch, and commit. The name stays, so profiles and enabled lists keep working."""
+    from nak.core import plan as planmod
+    if check["blocked"]:
+        raise VendorError("audit_blocked", "the audit blocked this; nothing changed (nak audit shows why)")
+    name = check["skill"]
+    src, dest = st.repo / check["from"], st.repo / check["to"]
+    with planmod.lock():
+        if _lock_text(st.repo) != check["lock_text"] or not src.is_dir() or \
+                lockmod.content_hash(src) != check["vendor_hash"]:
+            raise VendorError("stale", f"{check['from']} or skills.lock changed since this was checked; run it again")
+        if dest.exists():
+            raise VendorError("exists", f"{check['to']} appeared since this was checked")
+        patch = st.repo / check["patch"] if check["patch"] else None
+        old_patch = patch.read_bytes() if patch is not None and patch.is_file() else None
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
+        try:
+            entries = lockmod.read(st.repo)
+            entries.pop(name, None)
+            lockmod.write(st.repo, entries)
+            if patch is not None:
+                patch.unlink(missing_ok=True)
+        except BaseException:
+            shutil.move(str(dest), str(src))
+            (st.repo / lockmod.FILE).write_text(check["lock_text"], encoding="utf-8", newline="\n")
+            if old_patch is not None:
+                patch.write_bytes(old_patch)
+            raise
+        if src.parent.is_dir() and not any(src.parent.iterdir()):
+            src.parent.rmdir()
+    out = {"skill": name, "from": check["from"], "to": check["to"], "committed": None, "commit_note": ""}
+    if commit:
+        rels = [check["from"], check["to"], lockmod.FILE] + ([check["patch"]] if check["patch"] else [])
+        area = check["to"].split("/")[0]
+        out["committed"], out["commit_note"] = _commit(
+            st.repo, rels, f"{area}: fork {name} from {check['source']} at {check['ref'][:12]} "
+                           f"(was {check['from']})")
+    return out

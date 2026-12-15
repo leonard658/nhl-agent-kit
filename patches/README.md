@@ -12,5 +12,6 @@ After `nak update` copies a new upstream version into `vendor/`, it reapplies th
 
 ## Rules
 
-- Keep patches small. If one keeps breaking or grows large, fork the skill into `core/` and delete the patch and lock entry.
-- Make a patch: edit the files in `vendor/<owner>/<skill>/`, run `git diff --relative=vendor/<owner>/<skill> > patches/<skill>.patch`, then `git checkout vendor/<owner>/<skill>` so `vendor/` stays as upstream ships it. Add `patch = "patches/<skill>.patch"` to its `skills.lock` entry and run `nak update <skill>` to take it.
+- Keep patches small. If one keeps breaking or grows large, `nak fork` the skill into `core/`.
+- Make or change a patch with `nak patch <skill>`: edit the copy it makes, then `nak patch <skill> --save`. It writes the patch against upstream's own files, updates `vendor/` and `skills.lock`, and commits. Don't write or edit patch files by hand.
+- `nak patch <skill> --remove` drops a patch; `nak fork <skill>` replaces a patch that grew too big.

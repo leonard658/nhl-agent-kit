@@ -15,7 +15,7 @@ nak/
 │   ├── files.py      # file steps: nak's own keys, blocks, generated files and lines in agents' files
 │   ├── wants.py      # what the repo wants in agents' files (builtins.toml, later roles, hooks, ...)
 │   ├── lock.py       # skills.lock read/write and the content hash
-│   ├── vendor.py     # nak add / outdated / update (mirror, export, patch, diff, take, commit)
+│   ├── vendor.py     # nak add / outdated / update / patch / fork (mirror, export, patch, diff, take, commit)
 │   ├── audit.py      # security checks (hidden Unicode, scripts, network, hooks, hashes)
 │   ├── skilltest.py  # nak test: runs agents headless against tests.yaml (rules in liveproof.py)
 │   ├── retire.py     # nak deprecate / restore, for skills and agents

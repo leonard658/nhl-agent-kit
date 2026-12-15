@@ -370,6 +370,13 @@ def _candidate_text(c) -> str:
     d = c.to_dict()
     e = d["entry"]
     out = [f"{d['kind']} {d['skill']}: {e['source']} {e['path']} at {e['ref'][:12]} -> {d['dest']}"]
+    if d["kind"] == "patch":
+        out = [f"patch {d['skill']}: {d['patch']} {'written' if d['patch_text'] else 'removed'}; "
+               f"{d['dest']} becomes upstream ({e['ref'][:12]}) plus the patch"]
+        out += ["", "--- change to vendor/ (what agents will see)"] + (d["diff"] or ["(no changes)"])
+        out += ["", "--- audit"] + audit_text([{"skill": d["skill"], "path": d["dest"], "findings": d["findings"],
+                                                "counts": d["counts"], "blocked": d["blocked"]}]).splitlines()[1:]
+        return "\n".join(out)
     if d["old"]:
         out[0] += f" (now {d['old']['ref'][:12]})"
     if e.get("agents"):
@@ -417,6 +424,58 @@ def cmd_add(args):
 def cmd_update(args):
     from nak.core import ops
     return _vendor_flow(args, ops.update_check(args.skill, args.ref))
+
+
+def cmd_patch(args):
+    from nak.core import ops
+    if args.discard:
+        d = ops.patch_discard(args.skill)
+        return Result(d, f"Discarded the copy at {d['discarded']}; nothing in the repo changed.")
+    if not (args.save or args.remove):
+        d = ops.patch_start(args.skill)
+        lines = [f"Edit {args.skill} here: {d['path']}"]
+        if d["patch"]:
+            lines.append(f"It already includes {d['patch']}; your edits add to it.")
+        if d["note"]:
+            lines.append(f"note: {d['note']}")
+        lines.append(f"Then nak patch {args.skill} --save (shows the diff and audit first), or --discard.")
+        return Result(d, "\n".join(lines))
+    c = ops.patch_check(args.skill, remove=args.remove)
+    try:
+        if c.note == "no changes":
+            return Result({"candidate": c.to_dict(), "taken": False}, f"No changes to {args.skill}; nothing to save.")
+        if not args.json:
+            print(_candidate_text(c))
+        if c.blocked:
+            raise NakError("audit_blocked", "the audit blocked this; nothing changed")
+        what = f"Save {c.patch_rel} and commit?" if c.patch_bytes else f"Remove the patch from {args.skill} and commit?"
+        if not _confirm(args, 1, what):
+            return Result({"candidate": c.to_dict(), "taken": False}, "Cancelled; nothing changed.")
+        r = ops.vendor_take(c)
+        return Result({"candidate": c.to_dict(), "taken": True, **r},
+                      f"{r['dest']} and skills.lock updated; {r['commit_note']}. nak apply recopies it where it's copied.")
+    finally:
+        c.discard()
+
+
+def cmd_fork(args):
+    from nak.core import ops
+    d = ops.fork_check(args.skill)
+    public = {k: v for k, v in d.items() if k not in ("lock_text", "vendor_hash")}
+    if not args.json:
+        lines = [f"fork {d['skill']}: {d['from']} -> {d['to']} (from {d['source']} at {d['ref'][:12]})",
+                 "Its skills.lock entry goes; nak update and nak outdated stop tracking it. The name stays."]
+        lines += [f"note: {n}" for n in d["notes"]]
+        lines += ["", "--- audit"] + audit_text([{"skill": d["skill"], "path": d["from"], "findings": d["findings"],
+                                                  "counts": d["counts"], "blocked": d["blocked"]}]).splitlines()[1:]
+        print("\n".join(lines))
+    if d["blocked"]:
+        raise NakError("audit_blocked", "the audit blocked this; nothing changed")
+    if not _confirm(args, 1, f"Move {d['skill']} to {d['to']} and commit?"):
+        return Result({**public, "forked": False}, "Cancelled; nothing changed.")
+    r = ops.fork(d)
+    return Result({**public, "forked": True, **r},
+                  f"{r['to']} is yours now; {r['commit_note']}. nak apply relinks it.")
 
 
 def cmd_outdated(args):
@@ -509,6 +568,7 @@ def cmd_tui(args):
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
+         "patch": cmd_patch, "fork": cmd_fork,
          "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook,
          "doctor": cmd_doctor}
 
@@ -561,6 +621,14 @@ COMMANDS = {
     "update":    ("Diff + audit + test, then apply", lambda p: (
                     p.add_argument("skill"), p.add_argument("--ref", help="take this branch, tag or commit"),
                     p.add_argument("--force", action="store_true", help="take it even if nak test fails"), _yes(p))),
+    "patch":     ("Edit a vendor skill as a patch", lambda p: (
+                    p.add_argument("skill"),
+                    g := p.add_mutually_exclusive_group(),
+                    g.add_argument("--save", action="store_true", help="turn the edited copy into the patch and commit"),
+                    g.add_argument("--discard", action="store_true", help="throw the edited copy away"),
+                    g.add_argument("--remove", action="store_true", help="drop the patch: back to upstream's files"),
+                    _yes(p))),
+    "fork":      ("Move a vendor skill into core/ to make it your own", lambda p: (p.add_argument("skill"), _yes(p))),
     "audit":     ("Security checks", lambda p: (
                     p.add_argument("skill", nargs="?", help="a skill name or a folder"),
                     p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),

@@ -152,8 +152,8 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 | `agents/<name>/` | me | me | Prefix names (e.g. `cc-`) to avoid collisions |
 | `roles/` | me | me | One Markdown file per custom agent |
 | `hooks/` | me | me | Scripts + `hooks.yaml` |
-| `vendor/` | third party | `nak update` only | Fork into `core/` to change much |
-| `patches/` | me | me | Reapplied after each update |
+| `vendor/` | third party | `nak add` / `update` / `patch` / `fork` only | `nak fork` into `core/` to change much |
+| `patches/` | me, through `nak patch` | `nak patch` | Reapplied after each update |
 | `deprecated/` | me | `nak deprecate` / `nak restore` | Never linked |
 | `profiles/` | me | me or `nak profile` | One skill name per line |
 | Per-machine state | me | `nak` | `~/.config/nak/profile` and `~/.config/nak/enabled`, not committed (format in `profiles/README.md`) |
@@ -512,9 +512,14 @@ agents = ["claude"]                       # optional: limit to these agents
 
 The checks are text patterns, so they flag more than they prove; the point is that a person reads every confirm finding. `nak audit` exits 1 when anything blocks. `--vendor` checks every vendor skill against `skills.lock`.
 
-**Patches.** `patches/<skill>.patch` is a unified diff with paths relative to the skill's folder (`a/SKILL.md`), applied with `git apply -p1` after every update. See `patches/README.md` for how to make one.
+**Making a downloaded skill your own.** Two commands, depending on how much you change:
 
-**Rules:** never auto-update; commit `vendor/`; never edit `vendor/` (tweaks go in `patches/`, bigger changes fork into `core/`); read and audit every new skill before enabling it.
+- **`nak patch <skill>`** for small tweaks that should survive upstream updates. It copies the skill to `~/.local/state/nak/patch/<skill>/` for you to edit. `nak patch <skill> --save` diffs your copy against upstream's own files at the pinned commit and checks the patch rebuilds your copy exactly. It shows the change and the audit, then on a yes writes `patches/<skill>.patch`, refreshes `vendor/` and `skills.lock`, and commits those three paths (no push). The patch always holds every local change, so a second round adds to it. `--discard` throws the copy away; `--remove` drops the patch and goes back to upstream's files. Saving refuses if `vendor/` changed since you started (an update would be undone), and a patch can't rename the skill. If `vendor/` was edited by hand, the copy keeps those edits and saving turns them into the patch.
+- **`nak fork <skill>`** for bigger changes. It moves `vendor/<owner>/<skill>/` to `core/<skill>/` (or `agents/<agent>/<skill>/` when the lock limits it to one agent; several agents is refused), removes its lock entry and patch (the patch is already in the files), audits it and commits (no push). The name stays, so profiles and enabled lists keep working; `nak apply` relinks it. `nak update` and `nak outdated` stop tracking it. It notes a missing `tests.yaml`.
+
+`patches/<skill>.patch` is a unified diff with paths relative to the skill's folder (`a/SKILL.md`), applied with `git apply -p1` after every update.
+
+**Rules:** never auto-update; commit `vendor/`; never edit `vendor/` (tweaks go through `nak patch`, bigger changes `nak fork` into `core/`); read and audit every new skill before enabling it.
 
 ---
 
@@ -716,6 +721,8 @@ nak/
 | `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
 | `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
 | `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
+| `nak patch <skill> [--save \| --discard \| --remove] [--yes]` | Edit a vendor skill as a patch: copy to edit, then save it as `patches/<skill>.patch` and commit (no push) |
+| `nak fork <skill> [--yes]` | Move a vendor skill into `core/` (or `agents/<agent>/`) to make it your own; drops its lock entry and patch, commits (no push) |
 | `nak audit [<skill> \| <folder> \| --vendor]` | Security checks; exits 1 if anything blocks |
 | `nak test <skill> [--agent X]` | Run the skill's `tests.yaml` in each signed-in agent; exits 1 if a case fails |
 | `nak deprecate <skill> --reason … [--replaced-by s]` / `nak deprecate --agent <name>` | Retire a skill or an agent |
