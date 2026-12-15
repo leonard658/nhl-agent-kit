@@ -1,0 +1,11 @@
+# skill-scout is framework machinery: importing and adapting other people's skills.
+# It must not fire for using an installed skill, writing a skill from scratch, or
+# toggling kit skills (that's kit).
+should_trigger:
+  - "Find me a skill on GitHub for writing good commit messages and add it to my kit"
+  - "I imported a skill from someone's repo and want to tweak its instructions so the tweak survives their updates. How?"
+  - "Are any of the skills in my agent kit that came from other people's repos out of date upstream?"
+should_not_trigger:
+  - "run the kit canary check"
+  - "rename this variable to snake_case: userName = 1"
+  - "/kit enable kit-library-probe"

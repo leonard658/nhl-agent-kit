@@ -848,11 +848,11 @@ The repo holds two kinds of things, kept apart so a fork (or a later split into 
 | Framework (nak's own) | Content (yours) |
 | --- | --- |
 | `nak/`, `pyproject.toml`, `.github/workflows/ci.yml` | skills in `core/` (except the ones on the left), `agents/`, `vendor/`, `patches/`, `deprecated/` |
-| `core/help`, `core/kit` | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
+| `core/help`, `core/kit`, `core/skill-scout` | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
 | `hooks/log-skill-use.py`, `hooks/session-check.py` | `hooks/hooks.yaml` entries and scripts of your own, `permissions/` |
 | test fixtures named `kit-*` (`core/kit-canary`, `core/kit-library-probe`, `roles/kit-reader.md`, `hooks/kit-block.py`, `mcp/kit-echo.py`) | `instructions/global.md`, `builtins.toml`, `targets.toml` choices, `skills.lock`, `mcp.yaml`, `plugins.toml` |
 
-To make it yours: fork, empty the content side, keep `help` and `kit` in `profiles/default.txt`, and edit `targets.toml` for your agents. Nothing machine-specific is committed (per-machine choices and snapshots live in `~/.config/nak/` and `~/.local/state/nak/`), and CI needs no secrets.
+To make it yours: fork, empty the content side, keep `help`, `kit` and `skill-scout`, with `help` and `kit` in `profiles/default.txt`, and edit `targets.toml` for your agents. Nothing machine-specific is committed (per-machine choices and snapshots live in `~/.config/nak/` and `~/.local/state/nak/`), and CI needs no secrets.
 
 ---
 
