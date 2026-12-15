@@ -229,14 +229,33 @@ def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path, extra: list[s
 
 # ---------------------------------------------------------------- Codex
 
+def unelevated(config_text: str) -> str:
+    """A Codex config.toml with its Windows sandbox set to "unelevated" (a restricted
+    token). The "elevated" sandbox is set up once per CODEX_HOME by relaunching a helper
+    with `runas`, so every fresh scratch home raised a Windows UAC prompt (and commands
+    failed when nobody approved it). The unelevated one needs no setup and no admin."""
+    lines = config_text.replace("\r\n", "\n").split("\n")
+    out, skip = [], False
+    for line in lines:
+        if re.match(r"^\s*\[", line):
+            skip = re.match(r"^\s*\[\s*windows\s*\]", line) is not None
+        if not skip:
+            out.append(line)
+    text = "\n".join(out).rstrip("\n")
+    return (text + "\n\n" if text else "") + '[windows]\nsandbox = "unelevated"\n'
+
+
 def codex_home(real_codex_dir: Path, scratch: Path) -> Path:
     """A scratch CODEX_HOME holding only copies of the sign-in and config, so the real
     ~/.codex isn't used or written. Delete it afterwards: it holds a copy of the sign-in.
+    Its Windows sandbox is "unelevated" (see unelevated()).
     (~/.agents/skills still comes from the real profile; Codex ignores HOME/USERPROFILE.)"""
     scratch.mkdir(parents=True, exist_ok=True)
-    for name in ("auth.json", "config.toml"):
-        if (real_codex_dir / name).is_file():
-            shutil.copy(real_codex_dir / name, scratch / name)
+    if (real_codex_dir / "auth.json").is_file():
+        shutil.copy(real_codex_dir / "auth.json", scratch / "auth.json")
+    real = real_codex_dir / "config.toml"
+    (scratch / "config.toml").write_text(unelevated(real.read_text(encoding="utf-8") if real.is_file() else ""),
+                                         encoding="utf-8")
     if not (scratch / "auth.json").is_file():
         raise AgentMissing("codex is not signed in (no ~/.codex/auth.json); run codex login")
     return scratch

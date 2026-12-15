@@ -72,9 +72,7 @@ def claude_home(tmp: Path) -> Path:
 def codex_home(tmp: Path) -> Path:
     home = tmp / "agent-home"
     (home / ".codex").mkdir(parents=True)
-    shutil.copy(Path(REAL_HOME) / ".codex" / "auth.json", home / ".codex" / "auth.json")
-    if (Path(REAL_HOME) / ".codex" / "config.toml").is_file():
-        shutil.copy(Path(REAL_HOME) / ".codex" / "config.toml", home / ".codex" / "config.toml")
+    liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")     # sign-in, config, unelevated sandbox
     return home
 
 

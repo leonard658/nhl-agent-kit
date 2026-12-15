@@ -22,7 +22,8 @@ instructions give.
 Hooks: kit-block (turned on in the scratch repo) must block `echo KIT-BLOCK-ME` in each
 agent, proven by its own log (an agent's sandbox can refuse a command too), and without
 the hook the same command must run (control). Codex gets a copy of the real config.toml
-(its sandbox settings): without it the default Windows sandbox refuses every command.
+with its Windows sandbox set to "unelevated" (liveproof.unelevated): with no setting its
+default sandbox refused every command, and "elevated" raises a UAC prompt per scratch home.
 """
 import json
 import os
@@ -119,9 +120,7 @@ def codex_setup(tmp: Path, real_env: dict, hook_on=False):
     home, project = tmp / "home", tmp / "project"
     (home / ".codex").mkdir(parents=True)
     project.mkdir()
-    shutil.copy(Path(REAL_HOME) / ".codex" / "auth.json", home / ".codex" / "auth.json")
-    if (Path(REAL_HOME) / ".codex" / "config.toml").is_file():               # its sandbox settings
-        shutil.copy(Path(REAL_HOME) / ".codex" / "config.toml", home / ".codex" / "config.toml")
+    liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")     # sign-in, config, unelevated sandbox
     nak(home, scratch_repo(tmp, hook_on), "apply", "--yes")
     return project, {**env, "CODEX_HOME": str(home / ".codex")}, home
 

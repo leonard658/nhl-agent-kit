@@ -67,7 +67,7 @@ def test_global_instructions_followed(agent, on, tmp_path, real_env):
             reply = r.stdout
         elif agent == "codex":
             (home / ".codex").mkdir()
-            shutil.copy(Path(REAL_HOME) / ".codex" / "auth.json", home / ".codex" / "auth.json")
+            liveproof.codex_home(Path(REAL_HOME) / ".codex", home / ".codex")
             apply(home, scratch_repo(tmp_path, text))
             assert (home / ".codex" / "AGENTS.md").exists() == on
             r = subprocess.run([shutil.which("codex", path=env.get("PATH")), "exec", "--skip-git-repo-check", "-s",
