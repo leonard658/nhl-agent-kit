@@ -65,6 +65,7 @@ def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
     require_signed_in(agent, env)
 
     said = apply_in_tui(project, MODE.get(agent, "auto"), tick, monkeypatch)
+    liveproof.strip_to_skills(project)          # roles, hooks etc. would be project-scope config here
     assert said.strip().startswith("Applied"), said
     skill_md = project / FOLDER[agent] / SKILL / "SKILL.md"
     assert skill_md.is_file() == tick

@@ -133,6 +133,38 @@ def _read_events(proc, stop_types=("turn.completed", "turn.failed"), timeout=TIM
             return
 
 
+SKILL_FOLDERS = (".claude/skills", ".agents/skills", ".gemini/config/skills")
+
+
+def strip_to_skills(project: Path):
+    """After `nak --home <project> apply`, leave only the skills folders in the project.
+    nak also writes roles, hooks and other agent files into that home; in a project they'd
+    be project-scope config the agent picks up (Claude Code would run nak's session-check
+    hook), and the skill tests prove skills alone. nak's own config and state (.config,
+    .local) are left for the caller, which may move them."""
+    import shutil
+    keep = {Path(f).parts[0] for f in SKILL_FOLDERS}
+    for top in list(project.iterdir()):
+        if top.name in (".config", ".local"):
+            continue
+        if top.name not in keep:
+            shutil.rmtree(top) if top.is_dir() and not top.is_symlink() else top.unlink()
+            continue
+        _prune_to(top,[project / f for f in SKILL_FOLDERS if Path(f).parts[0] == top.name])
+
+
+def _prune_to(folder: Path, keep: list[Path]):
+    """Remove everything under folder that isn't one of keep or on the way to one."""
+    import shutil
+    for c in list(folder.iterdir()):
+        if any(c == k for k in keep):
+            continue
+        if any(k.is_relative_to(c) for k in keep) and c.is_dir() and not c.is_symlink():
+            _prune_to(c, keep)
+            continue
+        shutil.rmtree(c) if c.is_dir() and not c.is_symlink() and not os.path.isjunction(c) else c.unlink()
+
+
 # ---------------------------------------------------------------- Claude Code
 
 def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary", tools: str = "Skill",

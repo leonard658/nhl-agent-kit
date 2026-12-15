@@ -140,3 +140,16 @@ def test_claude_with_allowed_tools_denies_everything_else(monkeypatch):
     assert cmd[cmd.index("--tools") + 1] == "Skill,Bash"
     liveproof.claude("hi", PROJ, {}, cmd=["nak", "run", "claude", "--"])
     assert seen[1][:4] == ["nak", "run", "claude", "--"] and "--permission-mode" not in seen[1]
+
+
+def test_strip_to_skills_keeps_only_skill_folders(tmp_path):
+    p = tmp_path / "project"
+    for f in (".claude/skills/a/SKILL.md", ".claude/agents/r.md", ".claude/settings.json", ".agents/skills/b/SKILL.md",
+              ".agents/hooks.json", ".codex/agents/r.toml", ".gemini/config/skills/c/SKILL.md",
+              ".gemini/config/hooks.json", ".local/state/nak/x", ".config/nak/enabled", "GEMINI.md"):
+        (p / f).parent.mkdir(parents=True, exist_ok=True)
+        (p / f).write_text("x")
+    liveproof.strip_to_skills(p)
+    left = sorted(f.relative_to(p).as_posix() for f in p.rglob("*") if f.is_file())
+    assert left == [".agents/skills/b/SKILL.md", ".claude/skills/a/SKILL.md", ".config/nak/enabled",
+                    ".gemini/config/skills/c/SKILL.md", ".local/state/nak/x"]

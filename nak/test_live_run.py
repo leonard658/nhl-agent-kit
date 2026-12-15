@@ -56,6 +56,7 @@ def project(tmp_path, real_env):
     r = subprocess.run(nak(p, "apply", "--yes", "--json"), cwd=p, env=env, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0 and json.loads(r.stdout)["data"]["applied"], r.stdout + r.stderr
+    liveproof.strip_to_skills(p)                # roles, hooks etc. would be project-scope config here
     return p, env
 
 

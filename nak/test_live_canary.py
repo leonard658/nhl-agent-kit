@@ -63,6 +63,7 @@ def install_with_nak(project: Path, env: dict, agent: str):
                          capture_output=True, text=True, encoding="utf-8")
     body = json.loads(run.stdout)
     assert run.returncode == 0 and body["data"]["applied"], run.stdout + run.stderr
+    liveproof.strip_to_skills(project)          # roles, hooks etc. would be project-scope config here
     for folder in set(FOLDER.values()):
         assert os.path.lexists(project / folder / "kit-canary"), folder
 

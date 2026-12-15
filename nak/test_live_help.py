@@ -97,6 +97,7 @@ def setup(tmp_path: Path, real_env: dict, agent: str, with_help: bool) -> tuple[
         nak_cli(project, env, "disable", "help")
     mode = ["--mode", INSTALL_MODE[agent]] if agent in INSTALL_MODE else []
     d = nak_cli(project, env, "apply", "--yes", *mode)
+    liveproof.strip_to_skills(project)          # roles, hooks etc. would be project-scope config here
     assert d["applied"]
     for folder in set(FOLDER.values()):
         assert os.path.lexists(project / folder / "kit-canary")
