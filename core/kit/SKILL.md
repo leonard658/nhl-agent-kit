@@ -14,7 +14,14 @@ First check the request. If the user asked you to run a check, do a task, or fin
 - If the environment variable `TMUX` is set, run `tmux display-popup -E -w 80% -h 80% nak`. It opens the manager over this session and returns when the user closes it with `q`. Then say in one line what changed, if anything, from `nak plan`.
 - Otherwise there is no way to open it from here. Tell the user to run `nak` in a terminal.
 
-## /kit with arguments
+## /kit new, patch, fork, find
+
+These are writing work, done here in this session by following a guide nak ships:
+
+- `/kit new skill|hook|mcp [name]`: run `nak guide nak-author <skill|hook|mcp>` and follow it.
+- `/kit patch <skill>`, `/kit fork <skill>`, `/kit find <what>`: run `nak guide skill-scout` and follow it.
+
+## /kit with other arguments
 
 Run `nak <arguments>` and show the output.
 

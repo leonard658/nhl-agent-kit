@@ -201,3 +201,64 @@ def test_new_mcp_refusals(fake_repo, nak):
     with pytest.raises(SystemExit) as e:
         nak("new", "mcp", "none", "--json")
     assert e.value.code == 2
+
+
+# ---------------------------------------------------------------- nak author
+
+@pytest.fixture
+def launched(monkeypatch):
+    import subprocess
+    from nak.core import ops, session
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        calls.append((cmd, k.get("cwd")))
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(ops.subprocess, "run", fake_run)
+    monkeypatch.setattr(session.shutil, "which", lambda name: f"/bin/{name}")
+    return calls
+
+
+def test_author_claude_gets_the_skill_for_one_session(fake_repo, launched):
+    from pathlib import Path
+    from nak.core import bundled, ops
+    d = ops.author("skill", "deploy-check", "claude", brief='checks a "deploy" 100%')
+    assert d["skill_loaded"] and d["skill"] == "nak-author" and d["add"] == ["nak-author"]
+    (cmd, cwd), = launched
+    assert cmd[0] == "/bin/claude" and "--add-dir" in cmd and Path(cwd) == fake_repo
+    prompt = cmd[-1]
+    assert prompt.startswith("Use the nak-author skill to write a new skill for the kit, named deploy-check.")
+    assert '"' not in prompt and "%" not in prompt and "100 percent" in prompt
+    link = Path(d["session_dir"]) / ".claude" / "skills" / "nak-author"
+    assert (link / "SKILL.md").read_text(encoding="utf-8").startswith("---\nname: nak-author")
+    ops.author("skill", "deploy-check", "claude")           # the same folder again: still fine
+    from nak.core import plan as planmod
+    assert planmod._inside(planmod.read_entry(link, fake_repo).target, bundled.bundled_dir())
+
+
+@pytest.mark.parametrize("agent,head", [("codex", ["codex"]), ("antigravity", ["agy", "--prompt-interactive"])])
+def test_author_other_agents_read_the_guide(fake_repo, nak, agent, head):
+    code, d = j(nak, "author", "mcp", "ctx", "--agent", agent, "--dry-run")
+    assert code == 0, d
+    cmd = d["data"]["command"]
+    assert cmd[:-1] == head and not d["data"]["skill_loaded"]
+    assert cmd[-1].startswith("Run `nak guide nak-author mcp` and follow what it prints to add an MCP server")
+
+
+def test_author_scout_topics(fake_repo, nak):
+    code, d = j(nak, "author", "fork", "some-skill", "--dry-run")
+    assert d["data"]["skill"] == "skill-scout" and "fork the downloaded skill into core/ some-skill" in d["data"]["prompt"]
+    code, d = j(nak, "author", "find", "--brief", "commit messages", "--dry-run", "--agent", "codex")
+    assert d["data"]["prompt"].startswith("Run `nak guide skill-scout` and follow")
+    code, d = j(nak, "author", "patch", "--dry-run")
+    assert code == 1 and d["error"]["code"] == "needs_name"
+    code, d = j(nak, "author", "skill", "--agent", "nobody", "--dry-run")
+    assert d["error"]["code"] == "unknown_agent"
+
+
+def test_nak_author_ships_with_topics(fake_repo, nak):
+    from nak.core import bundled
+    g = {s["name"]: s for s in bundled.guide()["skills"]}
+    assert g["nak-author"]["topics"] == ["hook", "mcp", "skill"]
+    code, out, _ = nak("guide", "nak-author", "hook")
+    assert out.startswith("# Writing a hook")

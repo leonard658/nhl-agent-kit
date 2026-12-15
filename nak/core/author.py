@@ -258,6 +258,50 @@ def new_mcp(st: State, name: str, url: str | None = None, command: str | None = 
     return {"kind": "mcp", "name": name, "entry": entry, "files": ["mcp.yaml"], "enabled": True}
 
 
+# ---------------------------------------------------------------- nak author (agent sessions)
+
+# topic -> (bundled skill, its guide topic or None, what the agent is asked to do)
+TOPICS = {
+    "skill": ("nak-author", "skill", "write a new skill for the kit"),
+    "hook":  ("nak-author", "hook", "add a new hook to the kit"),
+    "mcp":   ("nak-author", "mcp", "add an MCP server to the kit"),
+    "find":  ("skill-scout", None, "find a skill from someone else's repo and bring it into the kit"),
+    "patch": ("skill-scout", None, "patch the downloaded skill"),
+    "fork":  ("skill-scout", None, "fork the downloaded skill into core/"),
+}
+NEEDS_NAME = ("patch", "fork")
+
+
+def _plain(text: str) -> str:
+    """One line with nothing a Windows .cmd shim (cmd.exe) would re-read: npm installs
+    the agents that way, so quotes, % and ^ in an argument can break it."""
+    text = text.replace('"', "'").replace("%", " percent").replace("^", "")
+    return " ".join(text.split())
+
+
+def author_prompt(topic: str, name: str | None, brief: str | None, skill_loaded: bool) -> str:
+    if topic not in TOPICS:
+        raise CoreError("bad_topic", f"topic must be one of {', '.join(TOPICS)}")
+    if topic in NEEDS_NAME and not name:
+        raise CoreError("needs_name", f"nak author {topic} needs the downloaded skill's name")
+    if name and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", name):
+        raise CoreError("bad_name", f"'{name}' isn't a skill, hook or server name")
+    skill, guide_topic, task = TOPICS[topic]
+    if topic in NEEDS_NAME:
+        task = f"{task} {name}"
+    elif name:
+        task = f"{task}, named {name}"
+    if skill_loaded:
+        head = f"Use the {skill} skill to {task}."
+    else:
+        cmd = f"nak guide {skill}" + (f" {guide_topic}" if guide_topic else "")
+        head = f"Run `{cmd}` and follow what it prints to {task}."
+    if skill == "nak-author" and skill_loaded:
+        head += f" Its {guide_topic} guide is references/{guide_topic}.md in the skill (or `nak guide nak-author {guide_topic}`)."
+    more = f" What I want: {brief.strip()}" if brief and brief.strip() else " Ask me what it should do first."
+    return _plain(head + more)
+
+
 def set_entry_enabled(st: State, kind: str, name: str, on: bool) -> dict:
     """Turn a hooks.yaml or mcp.yaml entry on or off (its `enabled` key); nak plan shows
     what that changes in each agent."""

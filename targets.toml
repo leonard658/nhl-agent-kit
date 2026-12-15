@@ -61,6 +61,8 @@
 #                    "mcp-config"   = --mcp-config <session folder>/mcp.json (Claude Code)
 #                    "config-flags" = -c mcp_servers.<name>.<key>=... (Codex)
 #                  missing = can't; nak run refuses a profile with mcp
+#   prompt_flag    how the CLI takes an opening prompt for an interactive session (`nak author`):
+#                  missing = as the last argument (claude "...", codex "..."); else this flag before it
 #   session_tools  how `nak run` gives a session only a .toml profile's `tools`:
 #                    "tools-flag" = --tools <names> (plus session_tools_always, e.g. Skill)
 #                  missing = can't; nak run refuses a profile with tools
@@ -151,6 +153,7 @@ session_remove = "skills-config"              # checked live 2026-12-14; adding 
 name         = "Antigravity"
 prefix       = "ag-"
 cli          = "agy"
+prompt_flag  = "--prompt-interactive"            # agy -i: run a first prompt, then stay interactive
 auth         = "agy login --status"           # "Signed in as <email> (Google OAuth)"; exit 1 when signed out
 skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI
 agents       = "~/.gemini/config/agents"

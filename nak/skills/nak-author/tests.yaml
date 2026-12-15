@@ -1,0 +1,11 @@
+# nak-author ships with nak: writing new skills, hooks and MCP servers for the kit.
+# It must not fire for importing or patching other people's skills (skill-scout),
+# toggling kit skills (kit), or ordinary coding.
+should_trigger:
+  - "I want to make a new skill in my agent kit that walks through checking a deploy. Help me write it."
+  - "Add a hook to my kit that blocks git push --force in every agent"
+  - "Add the context7 MCP server to my agent kit so all my agents get it"
+should_not_trigger:
+  - "Find me a skill on GitHub for writing commit messages and add it to my kit"
+  - "rename this variable to snake_case: userName = 1"
+  - "/kit enable kit-library-probe"

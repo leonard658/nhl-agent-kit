@@ -140,7 +140,7 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 ├── AGENTS.md             # rules for agents working ON this repo
 ├── CLAUDE.md             # one line: @AGENTS.md
 └── nak/                  # the CLI + TUI (Python package)
-    └── skills/           # skills nak ships (skill-scout), never linked
+    └── skills/           # skills nak ships (nak-author, skill-scout), never linked
 ```
 
 **Every folder has its own `README.md`** saying what the folder is for, what goes in it, its conventions, how `nak` uses it, and what not to do. Read a folder's README before changing anything in it, and update the README when a convention changes. The root `AGENTS.md` tells agents working on this repo to do exactly that.
@@ -245,7 +245,9 @@ Library skills never fire on their own. That's the trade-off: the agent picks mi
 
 ### Skills nak ships
 
-`nak/skills/` holds nak's own tools for working on the kit, shipped inside the package rather than kept as content: `skill-scout` (find, vet, import, patch, fork and update other people's skills). They are never linked, never in a profile and can't be enabled or deprecated, so they cost no context. `nak list --library` and `nak show` include them (tagged with source `nak`), so `help` still reaches them mid-session, and `nak guide [<skill> [<topic>]]` prints one or a single reference file. Their names are reserved: a repo skill or role with the same name is an error.
+`nak/skills/` holds nak's own tools for working on the kit, shipped inside the package rather than kept as content: `nak-author` (write a new skill, hook or MCP server with the user, through `nak new`; one reference per topic) and `skill-scout` (find, vet, import, patch, fork and update other people's skills). They are never linked, never in a profile and can't be enabled or deprecated, so they cost no context. `nak list --library` and `nak show` include them (tagged with source `nak`), so `help` still reaches them mid-session, and `nak guide [<skill> [<topic>]]` prints one or a single reference file. Their names are reserved: a repo skill or role with the same name is an error.
+
+**Writing with an agent.** `nak author <skill|hook|mcp|find|patch|fork> [name] [--agent a] [--brief "…"]` starts an agent in the kit repo with an opening prompt for that job. Claude Code gets the shipped skill for that session only (`--add-dir`, like `nak run`), on top of what's linked now. Codex and Antigravity can't add a skill for one session, so their prompt tells them to run `nak guide <skill> <topic>` and follow it. `--dry-run` prints the command. Inside a running session, `/kit new skill`, `/kit patch <skill>` and so on do the same through `nak guide`. Each agent's way of taking an opening prompt is `prompt_flag` in `targets.toml`.
 
 Lessons from the live proof (`nak/test_live_help.py`, all three agents):
 
@@ -704,7 +706,7 @@ nak/
 
 - `nak` with no arguments opens the TUI. `nak <command>` is the scriptable CLI.
 - tmux popup over a running agent, locally or over SSH: `bind a display-popup -E -w 80% -h 80% "nak"`.
-- `/kit` from inside an agent: with no arguments it opens the popup when the agent runs inside tmux; with arguments (`/kit enable postgres-mcp`) the agent runs the CLI directly.
+- `/kit` from inside an agent: with no arguments it opens the popup when the agent runs inside tmux; with arguments (`/kit enable postgres-mcp`) the agent runs the CLI directly. `/kit new skill|hook|mcp`, `/kit patch|fork <skill>` and `/kit find` make the agent follow `nak guide` in that session.
 - Optional laptop hotkey: a dropdown terminal running `nak` (Ghostty quick terminal, iTerm hotkey window, Raycast).
 
 **When changes take effect.** Files change instantly. Skills often load at the next session (Codex picks up skill changes on its own); MCP changes usually need a restart. For a skill needed right now, `help` + `nak show` works in any agent.
@@ -730,6 +732,7 @@ nak/
 | `nak new skill <name> [--agent a] [--description …]` | Scaffold `core/<name>/` (or `agents/<a>/<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
 | `nak new hook <name> --event E [--lang py\|sh] [--match agent=M] [--agents a,b] [--timeout N] [--about …]` | Scaffold `hooks/<name>.py\|.sh` from a template and add its `hooks.yaml` entry, **off**; prints the script's audit; commits nothing |
 | `nak new mcp <name> (--url U \| --command C [--arg A …] \| --script S) [--token-env V] [--env-var V …] [--tools a,b] [--approve] [--agents a,b]` | Add an `mcp.yaml` entry, checked by the same loader as `nak plan` (secret values refused); commits nothing |
+| `nak author <skill\|hook\|mcp\|find\|patch\|fork> [name] [--agent a] [--brief …] [--dry-run]` | Start an agent in the kit repo to write that thing with you, with `nak-author` or `skill-scout` loaded for that session (Claude Code) or read through `nak guide` (others); returns the agent's exit code |
 | `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
 | `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
 | `nak patch <skill> [--save \| --discard \| --remove] [--yes]` | Edit a vendor skill as a patch: copy to edit, then save it as `patches/<skill>.patch` and commit (no push) |
@@ -859,7 +862,7 @@ The repo holds two kinds of things, kept apart so a fork (or a later split into 
 | Framework (nak's own) | Content (yours) |
 | --- | --- |
 | `nak/`, `pyproject.toml`, `.github/workflows/ci.yml` | skills in `core/` (except the ones on the left), `agents/`, `vendor/`, `patches/`, `deprecated/` |
-| `core/help`, `core/kit`, `nak/skills/` (`skill-scout`) | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
+| `core/help`, `core/kit`, `nak/skills/` (`nak-author`, `skill-scout`) | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
 | `hooks/log-skill-use.py`, `hooks/session-check.py` | `hooks/hooks.yaml` entries and scripts of your own, `permissions/` |
 | test fixtures named `kit-*` (`core/kit-canary`, `core/kit-library-probe`, `roles/kit-reader.md`, `hooks/kit-block.py`, `mcp/kit-echo.py`) | `instructions/global.md`, `builtins.toml`, `targets.toml` choices, `skills.lock`, `mcp.yaml`, `plugins.toml` |
 

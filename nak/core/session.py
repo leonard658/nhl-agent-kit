@@ -180,6 +180,15 @@ def _correct(path: Path, src: Path, repo: Path) -> bool:
     return False
 
 
+def _ours(e) -> bool:
+    """nak made it: it points into the repo, or at a skill nak ships (nak author sessions;
+    nak/skills is outside the repo when nak isn't installed from this checkout)."""
+    if e.owned:
+        return True
+    from nak.core import bundled
+    return e.target is not None and planmod._inside(e.target, bundled.bundled_dir())
+
+
 def prepare(s: Session, agent: Agent, repo: Path) -> None:
     """Bring the session folder to what it should hold, changing only what differs:
     settings.json (skillOverrides) or none, .claude/skills with exactly the added skills,
@@ -209,7 +218,7 @@ def prepare(s: Session, agent: Agent, repo: Path) -> None:
             if c.name in s.sources and _correct(c, s.sources[c.name], repo):
                 continue                                        # already right: leave it alone
             e = planmod.read_entry(c, repo)
-            if not e.owned:
+            if not _ours(e):
                 raise CoreError("session_dir_dirty", f"{c} wasn't made by nak; remove it and run again")
             if e.kind == "copy":
                 shutil.rmtree(c)
@@ -237,7 +246,7 @@ def prune(agent_id: str, repo: Path, keep: Path | None = None, now: float | None
             continue
         skills = d / ".claude" / "skills"
         entries = list(skills.iterdir()) if skills.is_dir() else []
-        if not all(planmod.read_entry(c, repo).owned for c in entries):
+        if not all(_ours(planmod.read_entry(c, repo)) for c in entries):
             continue
         if any(c.name not in (MANIFEST, "settings.json", "mcp.json", ".claude") for c in d.iterdir()):
             continue

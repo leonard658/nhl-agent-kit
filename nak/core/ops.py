@@ -752,6 +752,49 @@ def _one_off(target: State, agent: str, with_: list[str], without: list[str]) ->
     return dataclasses.replace(target, profile=CUSTOM, active=active)
 
 
+def author(topic: str, name: str | None = None, agent: str = "claude", brief: str | None = None,
+           dry_run: bool = False) -> dict:
+    """Start an agent in the kit repo to write something with the user (nak author): the
+    machine's skill set plus the skill nak ships for that topic (nak-author or
+    skill-scout), and an opening prompt. Where the agent can't add a skill for one session
+    (session_add in targets.toml), the prompt tells it to run `nak guide ...` instead.
+    The agent's skills folder is never touched."""
+    import dataclasses
+    from nak.core import author as authormod
+    from nak.core import bundled
+    from nak.core import session as sessmod
+    now = load()
+    if agent not in now.agents:
+        raise CoreError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(now.agents)})")
+    skill_name = authormod.TOPICS.get(topic, (None,))[0]
+    a = now.agents[agent]
+    loaded = a.config.get("session_add") in sessmod.ADD_KINDS
+    prompt = authormod.author_prompt(topic, name, brief, loaded)
+    # The session keeps exactly what's linked now (not a pending profile) and adds only the
+    # shipped skill. An agent that can't add one gets a plain session and the prompt.
+    owned, _ = sessmod._present(a, now.repo)
+    linked = [now.skills[n] for n in sorted(owned) if n in now.skills]
+    if loaded:
+        skill = bundled.bundled_skills()[skill_name]
+        target = dataclasses.replace(now, profile=CUSTOM, active={**now.active, agent: [*linked, skill]})
+        s = sessmod.build(now, target, agent)          # links left for deleted skills get hidden; harmless
+    else:
+        s = sessmod.Session(agent, now.profile, add=[], remove=[], keep=sorted(owned), flags=[])
+    flag = a.config.get("prompt_flag")
+    extra = [flag, prompt] if flag else [prompt]
+    out = {**s.to_dict(), "topic": topic, "name": name, "skill": skill_name, "skill_loaded": loaded,
+           "prompt": prompt, "cwd": str(now.repo), "command": sessmod.display(a, s, extra),
+           "dry_run": dry_run, "exit_code": None}
+    if dry_run:
+        return out
+    cmd = sessmod.command(a, s, extra)
+    sessmod.prepare(s, a, now.repo)
+    with planmod.lock():
+        out["pruned"] = [str(p) for p in sessmod.prune(agent, now.repo, keep=s.session_dir)]
+    out["exit_code"] = subprocess.run(cmd, cwd=now.repo).returncode     # the agent gets this terminal, in the kit
+    return out
+
+
 def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
         dry_run: bool = False, with_: list[str] | None = None, without: list[str] | None = None) -> dict:
     """Start an agent with a profile's skill set for that session only (nak/core/session.py).

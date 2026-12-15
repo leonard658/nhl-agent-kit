@@ -342,6 +342,23 @@ def cmd_run(args):
     return Result(d, None, d["exit_code"])
 
 
+def cmd_author(args):
+    import shlex
+    from nak.core import ops
+    kw = dict(topic=args.topic, name=args.name, agent=args.agent, brief=args.brief)
+    d = ops.author(**kw, dry_run=True)
+    how = (f"with the {d['skill']} skill for this session" if d["skill_loaded"]
+           else f"which reads the {d['skill']} guide with nak guide (it can't add a skill for one session)")
+    if args.dry_run:
+        return Result(d, "\n".join([f"{args.agent} in {d['cwd']}, {how}", shlex.join(d["command"])]))
+    if not args.json:
+        for w in d["warnings"]:
+            print(f"warning: {w}", file=sys.stderr)
+        print(f"nak author: starting {args.agent} in {d['cwd']}, {how}", file=sys.stderr)
+    d = ops.author(**kw)
+    return Result(d, None, d["exit_code"])
+
+
 def cmd_enable(args):
     return _toggle(args, True)
 
@@ -642,7 +659,7 @@ def cmd_tui(args):
 BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "guide": cmd_guide, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
-         "patch": cmd_patch, "fork": cmd_fork, "new": cmd_new,
+         "patch": cmd_patch, "fork": cmd_fork, "new": cmd_new, "author": cmd_author,
          "outdated": cmd_outdated, "deprecate": cmd_deprecate, "restore": cmd_restore, "hook": cmd_hook,
          "doctor": cmd_doctor}
 
@@ -746,6 +763,12 @@ COMMANDS = {
                     _yes(p))),
     "fork":      ("Move a vendor skill into core/ to make it your own", lambda p: (p.add_argument("skill"), _yes(p))),
     "new":       ("Scaffold a new skill", lambda p: _new_args(p)),
+    "author":    ("Write a skill, hook or MCP server (or find, patch, fork one) with an agent", lambda p: (
+                    p.add_argument("topic", choices=("skill", "hook", "mcp", "find", "patch", "fork")),
+                    p.add_argument("name", nargs="?", help="the new thing's name, or the skill to patch / fork"),
+                    p.add_argument("--agent", default="claude", help="which agent (default claude)"),
+                    p.add_argument("--brief", help="what you want, passed in the opening prompt"),
+                    p.add_argument("--dry-run", action="store_true", help="show the command; start nothing"))),
     "audit":     ("Security checks", lambda p: (
                     p.add_argument("skill", nargs="?", help="a skill name or a folder"),
                     p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),
