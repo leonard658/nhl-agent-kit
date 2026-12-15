@@ -13,7 +13,7 @@ ARGS = {"show": ["kit-canary"], "enable": ["kit-canary"], "disable": ["kit-canar
         "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["./no-such-folder", "--skill", "x"],
         "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary", "--agent", "no-such-agent"],   # never starts a real agent
         "deprecate": ["kit-canary"], "doctor": ["--quick"], "restore": ["kit-canary"],
-        "patch": ["kit-canary"], "fork": ["kit-canary"]}
+        "patch": ["kit-canary"], "fork": ["kit-canary"], "guide": ["skill-scout"]}
 
 
 def test_version(nak):

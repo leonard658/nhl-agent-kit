@@ -25,7 +25,9 @@ nak/
 │   ├── doctor.py     # nak doctor and the local snapshot
 │   ├── commands.py   # command steps: changes through an agent's own CLI, undone by the inverse
 │   ├── mcp.py        # mcp.yaml -> each agent's MCP config; per-session servers
-│   └── plugins.py    # plugins.toml -> each agent's plugin commands
+│   ├── plugins.py    # plugins.toml -> each agent's plugin commands
+│   └── bundled.py    # skills nak ships (nak/skills/): list, show, guide, reserved names
+├── skills/           # skills nak ships; package data, never linked (see bundled.py)
 ├── cli.py            # argparse → core.ops
 ├── liveproof.py      # how a skill is proven loaded from each agent's event stream
 └── tui/              # Textual app → core.ops
@@ -44,6 +46,7 @@ nak/
 - **Command steps never reach the real home under `NAK_HOME`.** An agent CLI nak runs (`commands.py`) must be pointed into `NAK_HOME` by its env (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). One that can't be (`agy plugin`) is a conflict in the plan, and `_run_all` refuses it as a last guard (`real_home`).
 - **Only remove what `nak` added** (links pointing into the repo, copies with its `.nak-copy` marker, servers and hooks it recorded).
 - **Every command supports `--json`.**
+- **Skills nak ships live in `nak/skills/`.** Each is a normal skill folder (`SKILL.md`, `tests.yaml`, optional `references/`), agent-neutral. They are never in `State.skills`, so plans, profiles, enable and deprecate never see them; `ops.find_skill` adds them to `show`, `audit` and `test`, and `list_skills` adds them to the library. A repo skill or role that takes one of their names is an error (`reserved_name`).
 
 ## Adding an agent
 

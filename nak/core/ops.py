@@ -32,10 +32,29 @@ def _problems(st: State) -> list[dict]:
 
 # ---------------------------------------------------------------- list / show
 
+def _rel(st: State, p: Path) -> str:
+    try:
+        return p.relative_to(st.repo).as_posix()
+    except ValueError:
+        return str(p)                               # a bundled skill from an installed (non-editable) nak
+
+
+def find_skill(st: State, name: str):
+    """A live or deprecated repo skill, else a skill nak ships (nak/skills/), else None."""
+    from nak.core import bundled
+    return st.skills.get(name) or st.deprecated.get(name) or bundled.bundled_skills().get(name)
+
+
 def list_skills(which: str | None = None) -> dict:
-    """which: None (live + deprecated), "enabled", "library" or "deprecated"."""
+    """which: None (live + deprecated), "enabled", "library" or "deprecated". The library
+    also lists the skills nak ships (source "nak"), which are never linked, so help finds them."""
+    from nak.core import bundled
     st = load()
     rows = []
+    if which == "library":                          # what help reads; nak list leaves them out
+        for s in bundled.bundled_skills().values():
+            rows.append({"name": s.name, "status": "library", "source": "nak", "agent": None, "owner": None,
+                         "active_for": [], "description": s.description, "path": _rel(st, s.path)})
     for s in list(st.skills.values()) + list(st.deprecated.values()):
         active_for = [a for a, skills in st.active.items() if s in skills]
         status = "deprecated" if s.deprecated else ("active" if active_for else "library")
@@ -63,10 +82,10 @@ def list_skills(which: str | None = None) -> dict:
 
 def show(name: str) -> dict:
     st = load()
-    s = st.skills.get(name) or st.deprecated.get(name)
+    s = find_skill(st, name)
     if s is None:
         raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
-    return {"name": s.name, "deprecated": s.deprecated, "path": s.path.relative_to(st.repo).as_posix(),
+    return {"name": s.name, "deprecated": s.deprecated, "source": s.source, "path": _rel(st, s.path),
             "dir": str(s.path),                 # where the skill's scripts/ and references/ are
             "text": (s.path / "SKILL.md").read_text(encoding="utf-8")}
 
@@ -433,7 +452,7 @@ def audit(target: str | None = None, vendor_all: bool = False) -> dict:
     elif target is None:
         raise CoreError("no_target", "name a skill or a folder, or pass --vendor")
     else:
-        skill = st.skills.get(target) or st.deprecated.get(target)
+        skill = find_skill(st, target)
         if skill is not None:
             reports.append(_audit_one(st, skill.name, skill.path, entries))
         elif Path(target).is_dir():
@@ -450,7 +469,7 @@ def test_skill(name: str, agent: str | None = None, folder: Path | None = None) 
     this copy instead of the repo's (nak update tests the new version before taking it)."""
     from nak.core import skilltest
     st = load()
-    skill = st.skills.get(name) or st.deprecated.get(name)
+    skill = find_skill(st, name)
     if folder is None:
         if skill is None:
             raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")

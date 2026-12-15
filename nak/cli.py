@@ -188,6 +188,19 @@ def cmd_show(args):
     return Result(d, d["text"].rstrip("\n"))
 
 
+def cmd_guide(args):
+    from nak.core import bundled
+    d = bundled.guide(args.skill, args.topic)
+    if args.skill is None:
+        lines = []
+        for g in d["skills"]:
+            lines.append(f"{g['name']}: {g['description']}")
+            if g["topics"]:
+                lines.append(f"  topics: {', '.join(g['topics'])}  (nak guide {g['name']} <topic>)")
+        return Result(d, "\n".join(lines) or "(nak ships no guides)")
+    return Result(d, d["text"].rstrip("\n"))
+
+
 def _mode(args):
     return getattr(args, "mode", None) or "auto"
 
@@ -565,7 +578,7 @@ def cmd_tui(args):
     return None
 
 
-BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
+BUILT = {"tui": cmd_tui, "agents": cmd_agents, "list": cmd_list, "show": cmd_show, "guide": cmd_guide, "plan": cmd_plan, "apply": cmd_apply, "sync": cmd_sync,
          "undo": cmd_undo, "enable": cmd_enable, "disable": cmd_disable, "profile": cmd_profile,
          "run": cmd_run, "audit": cmd_audit, "test": cmd_test, "add": cmd_add, "update": cmd_update,
          "patch": cmd_patch, "fork": cmd_fork,
@@ -598,6 +611,9 @@ COMMANDS = {
                     g := p.add_mutually_exclusive_group(),
                     [g.add_argument(f"--{f}", action="store_true") for f in ("enabled", "library", "builtin", "deprecated")])),
     "show":      ("Print a skill's SKILL.md", lambda p: p.add_argument("skill")),
+    "guide":     ("Print a skill nak ships (nak/skills/), or one of its topics", lambda p: (
+                    p.add_argument("skill", nargs="?", help="nak-author or skill-scout; none lists them"),
+                    p.add_argument("topic", nargs="?", help="one of the skill's references, e.g. hook"))),
     "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
     "enable":    ("Add a skill to the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
     "disable":   ("Remove a skill from the active set", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),

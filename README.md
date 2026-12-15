@@ -140,6 +140,7 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 ├── AGENTS.md             # rules for agents working ON this repo
 ├── CLAUDE.md             # one line: @AGENTS.md
 └── nak/                  # the CLI + TUI (Python package)
+    └── skills/           # skills nak ships (skill-scout), never linked
 ```
 
 **Every folder has its own `README.md`** saying what the folder is for, what goes in it, its conventions, how `nak` uses it, and what not to do. Read a folder's README before changing anything in it, and update the README when a convention changes. The root `AGENTS.md` tells agents working on this repo to do exactly that.
@@ -241,6 +242,10 @@ Every linked skill costs context: agents load each one's name and description at
 3. Follow it in the current session. Nothing is linked, so no restart.
 
 Library skills never fire on their own. That's the trade-off: the agent picks mid-task, when it knows what it needs.
+
+### Skills nak ships
+
+`nak/skills/` holds nak's own tools for working on the kit, shipped inside the package rather than kept as content: `skill-scout` (find, vet, import, patch, fork and update other people's skills). They are never linked, never in a profile and can't be enabled or deprecated, so they cost no context. `nak list --library` and `nak show` include them (tagged with source `nak`), so `help` still reaches them mid-session, and `nak guide [<skill> [<topic>]]` prints one or a single reference file. Their names are reserved: a repo skill or role with the same name is an error.
 
 Lessons from the live proof (`nak/test_live_help.py`, all three agents):
 
@@ -714,6 +719,7 @@ nak/
 | `nak undo` | Revert the last apply |
 | `nak list [--enabled \| --library \| --builtin \| --deprecated]` | Everything with source, scope and status |
 | `nak show <skill>` | Print a skill's `SKILL.md` |
+| `nak guide [<skill> [<topic>]]` | Print a skill nak ships (`nak/skills/`) or one of its topics; with no name, list them |
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
 | `nak enable` / `nak disable <skill> [--agent X]` | Change the active set |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
@@ -848,11 +854,11 @@ The repo holds two kinds of things, kept apart so a fork (or a later split into 
 | Framework (nak's own) | Content (yours) |
 | --- | --- |
 | `nak/`, `pyproject.toml`, `.github/workflows/ci.yml` | skills in `core/` (except the ones on the left), `agents/`, `vendor/`, `patches/`, `deprecated/` |
-| `core/help`, `core/kit`, `core/skill-scout` | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
+| `core/help`, `core/kit`, `nak/skills/` (`skill-scout`) | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
 | `hooks/log-skill-use.py`, `hooks/session-check.py` | `hooks/hooks.yaml` entries and scripts of your own, `permissions/` |
 | test fixtures named `kit-*` (`core/kit-canary`, `core/kit-library-probe`, `roles/kit-reader.md`, `hooks/kit-block.py`, `mcp/kit-echo.py`) | `instructions/global.md`, `builtins.toml`, `targets.toml` choices, `skills.lock`, `mcp.yaml`, `plugins.toml` |
 
-To make it yours: fork, empty the content side, keep `help`, `kit` and `skill-scout`, with `help` and `kit` in `profiles/default.txt`, and edit `targets.toml` for your agents. Nothing machine-specific is committed (per-machine choices and snapshots live in `~/.config/nak/` and `~/.local/state/nak/`), and CI needs no secrets.
+To make it yours: fork, empty the content side, keep `help` and `kit` in `profiles/default.txt`, and edit `targets.toml` for your agents. Nothing machine-specific is committed (per-machine choices and snapshots live in `~/.config/nak/` and `~/.local/state/nak/`), and CI needs no secrets.
 
 ---
 

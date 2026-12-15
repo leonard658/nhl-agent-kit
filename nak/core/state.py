@@ -275,8 +275,15 @@ def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tup
         found.setdefault(name, []).append(Skill(name, desc, d, source, agent, owner, deprecated))
 
     scopes = _lock_scopes(repo, agent_ids, problems)
+    from nak.core import bundled
+    reserved = bundled.names()
     live, retired = {}, {}
     for name, copies in sorted(found.items()):
+        if name in reserved:
+            where = ", ".join(c.path.relative_to(repo).as_posix() for c in copies)
+            problems.append(Problem("error", "reserved_name",
+                                    f"skill name '{name}' belongs to a skill nak ships (nak/skills/); rename {where}"))
+            continue
         if len(copies) > 1:
             where = ", ".join(c.path.relative_to(repo).as_posix() for c in copies)
             problems.append(Problem("error", "duplicate_skill",

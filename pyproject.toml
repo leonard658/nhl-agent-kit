@@ -20,6 +20,9 @@ nak-check-real-home = "nak.check_real_home:main"
 [tool.setuptools.packages.find]
 include = ["nak*"]
 
+[tool.setuptools.package-data]
+nak = ["skills/**/*"]             # skills nak ships (nak/skills/): nak-author, skill-scout
+
 [tool.pytest.ini_options]
 testpaths = ["nak"]
 addopts = "-m 'not live'"

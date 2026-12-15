@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from nak.core import bundled
 from nak.core import plan as planmod
 from nak.core.plan import read_entry
 
@@ -29,6 +30,12 @@ def add_skill(repo, rel, desc="Does a thing."):
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text(f"---\nname: {d.name}\ndescription: {desc}\n---\nBody of {d.name}.\n")
     return d
+
+
+def own_lines(out):
+    """nak list --library lines without the skills nak ships (nak/skills/)."""
+    from nak.core import bundled
+    return [l for l in out.splitlines() if l.split(":")[0] not in bundled.names()]
 
 
 def enabled_file(home):
@@ -59,10 +66,10 @@ def test_list_filters(nak, fake_repo, fake_home):
     add_skill(fake_repo, "deprecated/core/old-skill")
     names = lambda flag: [s["name"] for s in j(nak, "list", flag)[1]["data"]["skills"]]
     assert names("--enabled") == ["kit-canary"]
-    assert names("--library") == ["lib-skill"]
+    assert names("--library") == sorted(["lib-skill", *bundled.names()])
     assert names("--deprecated") == ["old-skill"]
     code, out, _ = nak("list", "--library")
-    assert out.strip() == "lib-skill: A library skill."           # what the help skill reads
+    assert own_lines(out) == ["lib-skill: A library skill."]      # what the help skill reads
 
 
 
@@ -93,7 +100,7 @@ def test_library_lines_tag_agent_only_skills(nak, fake_repo):
     add_skill(fake_repo, "core/lib-skill", "A library skill.")
     add_skill(fake_repo, "agents/claude/cc-thing", "A Claude-only skill.")
     code, out, _ = nak("list", "--library")
-    assert out.splitlines() == ["cc-thing (claude only): A Claude-only skill.",
+    assert own_lines(out) == ["cc-thing (claude only): A Claude-only skill.",
                                 "lib-skill: A library skill."]
 
 

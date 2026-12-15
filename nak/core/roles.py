@@ -31,6 +31,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from nak.core import bundled
 from nak.core.files import FileWant
 from nak.core.state import Problem, State
 
@@ -89,7 +90,7 @@ def load_roles(st: State, problems: list[Problem]) -> list[Role]:
             err = "frontmatter needs name and description"
         elif name != f.stem:
             err = f"name '{name}' doesn't match the file name '{f.stem}'"
-        elif name in st.skills or name in st.deprecated:
+        elif name in st.skills or name in st.deprecated or name in bundled.names():
             err = f"'{name}' is also a skill; skill and role names are unique across the repo"
         else:
             for k in ("tools", "skills", "agents"):

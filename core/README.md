@@ -19,7 +19,7 @@ Two skills here are special and always on:
 - `help/`: the catalog skill. Tells the agent to run `nak list --library` and `nak show <skill>` to find and read library skills on demand. Its description deliberately doesn't name those commands, so agents load the skill (and its rules) instead of acting on the description alone.
 - `kit/`: the `/kit` bridge. With no arguments it opens the `nak` TUI as a tmux popup; with arguments it runs the `nak` CLI.
 
-`skill-scout/` is framework too, but lives in the library (no profile lists it), so `help` finds it on demand: it finds, vets, imports (`nak add`), adapts (`nak patch`, `nak fork`) and updates skills from other people's repos.
+nak's own working skills (`skill-scout`, for importing and adapting other people's skills) aren't here: they ship inside the package in `nak/skills/`. `help` still finds them through `nak list --library`, and their names are reserved.
 
 `kit-library-probe/` is a test fixture too: in no profile, so it lives in the library and can only be reached through `help`. Its trigger phrase ("kit library probe") doesn't overlap kit-canary's; with an overlapping one, agents used the linked kit-canary instead.
 

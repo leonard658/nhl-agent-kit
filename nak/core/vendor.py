@@ -249,9 +249,11 @@ def prepare_add(st: State, source: str, skill_path: str, ref: str | None = None,
         export(mirror, sha, skill_path, new)
         name = _skill_name(new)
         entries = lockmod.read(st.repo)
-        if name in st.skills or name in st.deprecated or name in entries:
+        from nak.core import bundled
+        if name in st.skills or name in st.deprecated or name in entries or name in bundled.names():
             where = st.skills.get(name) or st.deprecated.get(name)
-            at = where.path.relative_to(st.repo).as_posix() if where else "skills.lock"
+            at = (where.path.relative_to(st.repo).as_posix() if where
+                  else "skills.lock" if name in entries else "nak/skills, shipped with nak")
             raise VendorError("name_taken", f"a skill named '{name}' already exists ({at}); names are unique across the repo")
         entry = lockmod.Entry(name, src.source, skill_path.strip("/"), sha, lockmod.content_hash(new), src.owner,
                               branch, None, list(agents) if agents else None)
