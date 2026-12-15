@@ -146,11 +146,12 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - Fast tests: 11 roles, 19 hooks, 17 permissions/profiles, 3 session tools (plus gap tests). Planted bugs: 43/43 (1 placeholder not counted). Also found: a fast test (`nak test` in test_cli) had been starting a real signed-in Antigravity; it now can't, and the suite runs in ~80 s instead of ~3 min.
 
 **Phase 7: instructions, project scope, doctor.** *Done when* CI passes on a clean container.
-1. [ ] `instructions/global.md`: import line, or a generated copy for Codex; empty writes nothing.
-2. [ ] `[project]` items in `nak list` and the TUI (read-only).
-3. [ ] Local snapshot after each apply; `nak doctor [--quick | --ci]`; Context tab.
-4. [ ] GitHub Actions (Linux, framework-path pushes + weekly): fast tests, `doctor --ci` with the agent CLIs signed out, sync drift check, vendor audit, weekly `outdated` opening an issue.
-5. [ ] README: local snapshots instead of `state/`; which folders are framework and which are content.
+1. [x] `instructions/global.md`: an import line (Claude Code `@<path>`, Antigravity `@[global](<path>)`), a marked block in Codex's `AGENTS.md` (the user's own text stays); empty writes nothing and takes nak's parts out. Live (`nak/test_live_instructions.py`): all three follow it, and none does in the control.
+2. [x] `[project]` items (`nak/core/project.py`, nearest `.git` up from the current folder, never above home): skills in `nak list`, everything (skills, roles, MCP, hooks, instructions) in the TUI's Context tab. Never written.
+3. [x] Local snapshot after each apply and undo (`~/.local/state/nak/snapshot.json`; agent versions recorded by a full `nak doctor`, since running every CLI on each apply made the suite 5x slower); `nak doctor [--quick | --ci]` (`nak/core/doctor.py`); `session-check` uses `doctor --quick`; plain Context tab.
+4. [x] GitHub Actions (`.github/workflows/ci.yml`; Linux; kit-path pushes, weekly, manual): fast tests, `doctor --ci` with Claude Code and Codex installed and signed out (spike: both list linked skills without a sign-in), sync drift check, vendor audit, weekly `outdated` opening or commenting on an issue. First run green on a clean runner (588 tests; Claude Code 2.1.347 and Codex 0.177.4 listed all 3 linked skills). Docker Desktop wasn't running here, so the clean runner is the container proof.
+5. [x] README: local snapshots instead of `state/` (folder removed), no Machines tab; a "Forking" section listing framework vs content.
+   - Fast tests: 22 doctor/instructions/project. Planted bugs: 21/21.
 
 **Phase 8: MCP + plugins.**
 1. [ ] `mcp.yaml` writers: Claude via `claude mcp add-json --scope user`, Codex block in `config.toml`, Antigravity `mcp_config.json`; env var names only; only nak's servers removed.

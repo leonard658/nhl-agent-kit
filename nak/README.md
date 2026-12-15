@@ -18,7 +18,11 @@ nak/
 │   ├── vendor.py     # nak add / outdated / update (mirror, export, patch, diff, take, commit)
 │   ├── audit.py      # security checks (hidden Unicode, scripts, network, hooks, hashes)
 │   ├── skilltest.py  # nak test: runs agents headless against tests.yaml (rules in liveproof.py)
-│   └── retire.py     # nak deprecate / restore, for skills and agents
+│   ├── retire.py     # nak deprecate / restore, for skills and agents
+│   ├── roles.py      # roles/*.md -> generated per-agent files
+│   ├── hooks.py      # hooks.yaml -> agents' hook configs; the nak hook runner
+│   ├── project.py    # [project] items of the repo you're in (read-only)
+│   └── doctor.py     # nak doctor and the local snapshot
 ├── cli.py            # argparse → core.ops
 ├── liveproof.py      # how a skill is proven loaded from each agent's event stream
 └── tui/              # Textual app → core.ops

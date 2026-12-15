@@ -221,3 +221,11 @@ def test_doctor_ci_checks_listings(fake_repo, nak, monkeypatch):
     assert any(c["level"] == "ok" and "Claude Code lists all 1" in c["message"] for c in ci)
     assert any(c["level"] == "error" and "Codex doesn't list kit-canary" in c["message"] for c in ci)
     assert any(c["level"] == "warn" and "Antigravity" in c["message"] for c in ci)
+
+
+def test_project_search_stops_at_home(fake_repo, fake_home, tmp_path, monkeypatch):
+    """A .git above home (or anywhere above it) never makes a folder inside home a project."""
+    (tmp_path / ".git").mkdir()                       # tmp_path holds fake_home
+    (fake_home / "notes").mkdir()
+    from nak.core import project
+    assert project.root(fake_home / "notes") is None

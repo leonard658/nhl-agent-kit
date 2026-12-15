@@ -4,7 +4,7 @@ One git repo that holds every skill, custom agent, hook and setting for every co
 
 A small Python tool, `nak`, connects the repo to each agent. It links skills into the folders each agent reads, writes each agent's settings, and shows the whole setup in a terminal UI.
 
-> **Status:** phases 1 (core + CLI, 2026-12-13), 2 (context control), 3 (TUI), 4 (vendor pipeline + testing) and 5 (built-in policy) are built and proven live on one machine (2026-12-14): `list`, `show`, `plan`, `apply`, `undo`, `sync`, `enable`, `disable`, `agents`, `profile`, `run`, `add`, `outdated`, `update`, `audit`, `test`, `deprecate` and `restore` work; Claude Code, Codex and Antigravity each find and follow a library skill through `help`; bare `nak` opens a first, plain TUI; `nak test` proves triggering in all three agents; and `builtins.toml` turns bundled skills off in Claude Code and Codex. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. `doctor` exits 3 ("not built yet"). The rest of this README describes the intended system. See [Roadmap](#roadmap) and `BUILD-ORDER.md`.
+> **Status:** phases 1–7 are built and proven live on one machine (2026-12-14): every command in the CLI reference works; Claude Code, Codex and Antigravity each find a library skill through `help`, load skills nak links, follow `instructions/global.md`, get roles with their tool limits (Codex can't limit a role's tools) and run nak's hooks; `nak test` proves triggering; `builtins.toml` turns bundled skills off in Claude Code and Codex; bare `nak` opens a first, plain TUI; CI passes on a clean Linux runner. Phase 3's SSH check (a Linux server with a signed-in agent) is still open. See [Roadmap](#roadmap), `BUILD-ORDER.md` and [Not proven yet](#not-proven-yet).
 
 ---
 
@@ -34,6 +34,7 @@ A small Python tool, `nak`, connects the repo to each agent. It links skills int
 - [Gotchas](#gotchas)
 - [Roadmap](#roadmap)
 - [Prior art](#prior-art)
+- [Forking](#forking)
 - [Not proven yet](#not-proven-yet)
 
 ---
@@ -85,7 +86,7 @@ Rules: never edit files inside ~/nhl-agent-kit, and never edit the agents' own f
 before changing anything else.
 ```
 
-On Windows without Developer Mode, nak links skills with directory junctions (no admin rights needed) and copies them into Antigravity's folder, which doesn't read junctions. `nak doctor`, MCP sign-in and the TUI popup join this prompt as they're built (see [Roadmap](#roadmap)).
+On Windows without Developer Mode, nak links skills with directory junctions (no admin rights needed) and copies them into Antigravity's folder, which doesn't read junctions. After it applies, `nak doctor` checks the setup; MCP sign-in and the TUI popup join this prompt as they're built (see [Roadmap](#roadmap)).
 
 ---
 
@@ -135,7 +136,6 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 ├── skills.lock           # source, commit, content hash per vendor skill
 ├── mcp.yaml              # MCP servers (later)
 ├── plugins.toml          # plugin declarations (later)
-├── state/<hostname>.json # each machine's last synced state
 ├── README.md             # this file: the full design
 ├── AGENTS.md             # rules for agents working ON this repo
 ├── CLAUDE.md             # one line: @AGENTS.md
@@ -547,7 +547,7 @@ Upstream deletions are flagged by `nak outdated` with an offer to deprecate. Ski
 
 ## Project scope
 
-`nak` reads project-level config but never writes it. Repos carry their own skills, MCP servers, hooks and agents (`.agents/skills/`, `.mcp.json`, `.codex/`, `.agents/hooks.json`), which belong to the repo and its other users. Inside a repo, the TUI and `nak list` show those items tagged `[project]` next to my own. I can hide a project item for myself through each agent's user-level override without touching the repo's files. Collaborators who don't use `nak` are unaffected.
+`nak` reads project-level config but never writes it. Repos carry their own skills, MCP servers, hooks and agents (`.agents/skills/`, `.mcp.json`, `.codex/`, `.agents/hooks.json`), which belong to the repo and its other users. Inside a repo (the nearest folder above the current one with `.git`, never above home), `nak list` shows its skills tagged `[project]`, and the TUI's Context tab shows all of its items: skills, roles, MCP servers, hooks and instruction files. I can hide a project item for myself through each agent's user-level override without touching the repo's files. Collaborators who don't use `nak` are unaffected.
 
 ---
 
@@ -677,7 +677,6 @@ nak/
 | Updates | Outdated vendor skills; diff + audit + tests, approve in place |
 | Deprecated | Retired skills; restore or delete |
 | Context | Estimated startup tokens per agent and what costs most |
-| Machines | Every machine's last synced state (from `state/`); this machine live |
 | History | Change journal + git log, with undo |
 
 **Opening it:**
@@ -757,12 +756,19 @@ Before any write to an agent's own files (`settings.json`, `~/.claude.json`, `co
 
 ## CI
 
-A GitHub Actions workflow runs on every push and weekly:
+`.github/workflows/ci.yml` runs on GitHub Actions (Linux) on every push that touches the kit, weekly, and on demand. It needs no secrets, so it runs as-is in a fork:
 
-- `nak doctor --ci` in a clean container with the agents installed: every target path exists and each agent lists the linked skills. Catches agent upgrades that move folders.
-- `nak sync` then `git status --porcelain`: fails if anything generated drifted from what's committed.
-- `nak audit` on every vendor skill; `nak test` on core skills.
-- `nak outdated`: opens an issue when vendor skills have upstream changes.
+- The fast tests (on Linux they also cover symlink mode).
+- Claude Code and Codex are installed and never signed in; `nak apply`, then `nak doctor --ci`: each agent must list the skills nak linked, from what it reports without a model call (Claude Code's init event, `codex debug prompt-input`). Catches agent upgrades that move folders. Antigravity has no Linux install to check this way.
+- `nak sync` then `git status --porcelain`: nothing nak does may change the repo.
+- `nak audit --vendor`: every vendor skill matches `skills.lock`.
+- Weekly: `nak outdated`, opening (or commenting on) an issue when vendor skills have upstream changes.
+
+Checked: the first run passed on a clean runner with the newest Claude Code and Codex.
+
+**`nak doctor [--quick | --ci]`** prints one line per check (`ok`, `WARN`, `FAIL`) and exits 1 on any failure: the repo reads cleanly; everything is applied; nothing nak made changed since the last apply (the local snapshot); each agent installed and signed in, and whether its version changed (skipped by `--quick`); no setting replaces an agent's built-in system prompt; vendor skills match the lock; skills active but not loaded for 60 days. `session-check` runs `--quick` at the start of each session and says one line only when the kit itself needs attention.
+
+**Snapshots are local.** `~/.local/state/nak/snapshot.json` is written after every apply and undo (what nak linked, the hash of every agent file it wrote, the repo commit and profile; agent versions are added by a full `nak doctor`). It's never committed, so nothing about your machines goes into the repo.
 
 ---
 
@@ -796,7 +802,7 @@ A GitHub Actions workflow runs on every push and weekly:
 4. **Vendor pipeline + testing.** Lock with hashes and scope, `add` / `outdated` / `update` / `audit`, patches, `nak test`, deprecation. *Done when* `nak update` shows diff, audit and tests before applying, and a planted hidden character is caught.
 5. **Built-in policy.** `builtins.toml`, settings writers, restart badges. *Done when* a bundled skill set to `off` disappears and other settings keys are unchanged.
 6. **Roles + hooks.** `roles/` (links + generated Codex TOML), `hooks.yaml` writers, `log-skill-use`, `session-check`, permissions. *Done when* `reviewer` runs read-only in Claude Code and Antigravity, runs in Codex (which can't limit a role's tools), and `no-force-push` blocks a force push in each.
-7. **Instructions, project scope + doctor.** `instructions/global.md` written to each agent, `[project]` items, `nak doctor`, Context and Machines tabs, setup prompt, CI. *Done when* CI passes on a clean container.
+7. **Instructions, project scope + doctor.** `instructions/global.md` written to each agent, `[project]` items, `nak doctor`, local snapshots, Context tab, CI. *Done when* CI passes on a clean container.
 8. **MCP + plugins (optional).** `mcp.yaml`, `plugins.toml`, writers, tabs.
 
 ---
@@ -814,6 +820,21 @@ Built from scratch, borrowing from:
 | chezmoi dotfiles setups | One MCP definition rendered per tool; only remove what the tool added |
 | [Plexus](https://minilv.github.io/Plexus/how-to-sync-claude-code-and-codex-skills-mcp.html) | Backups before every write to an agent's files; preview before apply |
 | [pstack / poteto.fyi](https://poteto.fyi/en) | Inverse Pyramid of Trust, verification-first, encode lessons in structure |
+
+---
+
+## Forking
+
+The repo holds two kinds of things, kept apart so a fork (or a later split into a `nak` package and a content repo) is easy:
+
+| Framework (nak's own) | Content (yours) |
+| --- | --- |
+| `nak/`, `pyproject.toml`, `.github/workflows/ci.yml` | skills in `core/` (except the ones on the left), `agents/`, `vendor/`, `patches/`, `deprecated/` |
+| `core/help`, `core/kit` | `profiles/` (except the `kit-*` fixtures), `roles/` (except `kit-reader`) |
+| `hooks/log-skill-use.py`, `hooks/session-check.py` | `hooks/hooks.yaml` entries and scripts of your own, `permissions/` |
+| test fixtures named `kit-*` (`core/kit-canary`, `core/kit-library-probe`, `roles/kit-reader.md`, `hooks/kit-block.py`, `mcp/kit-echo.py`) | `instructions/global.md`, `builtins.toml`, `targets.toml` choices, `skills.lock`, `mcp.yaml`, `plugins.toml` |
+
+To make it yours: fork, empty the content side, keep `help` and `kit` in `profiles/default.txt`, and edit `targets.toml` for your agents. Nothing machine-specific is committed (per-machine choices and snapshots live in `~/.config/nak/` and `~/.local/state/nak/`), and CI needs no secrets.
 
 ---
 
