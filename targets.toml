@@ -94,11 +94,11 @@ mcp          = "cli"                          # `claude mcp add-json --scope use
 instructions = "~/.claude/CLAUDE.md"
 import       = "@{path}"
 tool_limits  = "allowlist"
-tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = "Bash", web = ["WebFetch", "WebSearch"] }
+tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = ["Bash", "PowerShell"], web = ["WebFetch", "WebSearch"] }   # PowerShell: Claude Code on Windows
 models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
 role_tools   = "csv"
 hooks_format = "settings-json"
-hook_events  = { before-shell = "PreToolUse|Bash", after-edit = "PostToolUse|Edit|MultiEdit|Write", session-start = "SessionStart", stop = "Stop", skill-loaded = "PreToolUse|Skill" }
+hook_events  = { before-shell = "PreToolUse|Bash|PowerShell", after-edit = "PostToolUse|Edit|MultiEdit|Write", session-start = "SessionStart", stop = "Stop", skill-loaded = "PreToolUse|Skill" }
 hook_block   = "exit2"
 permissions  = "json"
 project_skills = ".claude/skills"

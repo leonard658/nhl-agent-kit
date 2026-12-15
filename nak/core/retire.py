@@ -118,7 +118,11 @@ def _edit_toml_skills(f: Path, old: str | None, new: str | None, expect: list[st
         items = [x for x in items if x.strip()] + [f' "{new}"']
     joined = ",".join(items)
     out = text[:m.start(1)] + joined + text[m.end(1):]
-    if tomllib.loads(out).get("skills", []) != expect:
+    try:
+        got = tomllib.loads(out).get("skills", [])
+    except tomllib.TOMLDecodeError:
+        got = None
+    if got != expect:
         raise RetireError("bad_profile", f"profiles/{f.name}: couldn't edit its skills list safely; edit it by hand")
     f.write_text(out, encoding="utf-8")
 

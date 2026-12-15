@@ -134,3 +134,18 @@ def test_codex_same_key_as_user_is_a_conflict(fake_repo, fake_home, nak):
     perms(fake_repo, "codex.toml", 'approval_policy = "on-request"\n')
     code, out, _ = nak("plan", "--json")
     assert any("already set" in x["message"] for x in json.loads(out)["data"]["file_conflicts"])
+
+
+
+def test_deprecate_refuses_a_toml_list_it_cannot_edit_safely(fake_repo, nak):
+    (fake_repo / "profiles" / "lean.toml").write_text('skills = [\n  "x", # a comment, with a comma\n  "kit-canary",\n]\n')
+    before = (fake_repo / "profiles" / "lean.toml").read_text()
+    code, out, _ = nak("deprecate", "kit-canary", "--reason", "r", "--json")
+    assert code == 1 and json.loads(out)["error"]["code"] == "bad_profile"
+    assert (fake_repo / "profiles" / "lean.toml").read_text() == before
+    assert (fake_repo / "core" / "kit-canary").is_dir()                       # nothing moved
+    # listed twice: one edit can't remove both, and the check after the edit catches it
+    (fake_repo / "profiles" / "lean.toml").write_text('skills = ["kit-canary", "kit-canary"]\n')
+    code, out, _ = nak("deprecate", "kit-canary", "--reason", "r", "--json")
+    assert code == 1 and "edit it by hand" in json.loads(out)["error"]["message"]
+    assert (fake_repo / "profiles" / "lean.toml").read_text() == 'skills = ["kit-canary", "kit-canary"]\n'

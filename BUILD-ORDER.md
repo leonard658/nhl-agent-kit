@@ -137,12 +137,13 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
    - Fast tests: 21 files, 17 builtins. Planted bugs: 35/35 (files, plan, wants, CLI; 2 placeholders not counted).
 
 **Phase 6: roles + hooks.** *Done when* a fixture role runs read-only in Claude Code and Antigravity, runs in Codex, and a fixture hook blocks a command in each agent.
-1. [ ] Profiles as `profiles/<name>.toml` (`skills`, `mcp`, `tools`); `.txt` still works.
-2. [ ] Roles generated per agent (md for Claude and Antigravity, toml for Codex) with a nak marker; fixture `kit-reader` (read, grep, glob). Live: can't write in Claude and Antigravity; runs in Codex.
-3. [ ] Spike: why Codex hooks didn't fire.
-4. [ ] `hooks.yaml` with neutral events mapped per agent in `targets.toml`; `nak hook` runner; vendor hooks off by default. Fixture `kit-block` blocks shell commands containing `KIT-BLOCK-ME`, live in each agent. `log-skill-use` and `session-check`.
-5. [ ] `permissions/<agent>.*` merged as-is; only nak's keys removed.
-6. [ ] A profile's `tools` section in `nak run` (spike flags first).
+1. [x] Profiles as `profiles/<name>.toml` (`skills`, `tools`, `mcp` lists); `.txt` still works; `.txt` + `.toml` of one name is an error; `nak deprecate` / `restore` edit a `.toml` skills list in place (refusing if the result wouldn't parse to the expected list).
+2. [x] Roles generated per agent (`nak/core/roles.py`: md for Claude and Antigravity, toml for Codex) with a nak marker; `targets.toml` `role_tools` / `role_extra`; notes on the step where an agent can't honour tools or model. Fixture `roles/kit-reader.md`.
+3. [x] Spike (2026-12-14): Codex runs a hook only once it's trusted (`[hooks.state]` trusted hash, set from `/hooks`); with the trust bypassed a `^Bash$` PreToolUse hook fired and blocked. Claude Code: exit 2 blocks. Antigravity: `{"decision":"deny"}` on stdout blocks; project scope `.agents/hooks.json` and `.agents/agents/`; `GEMINI_HOME` is not honoured. Claude Code on Windows also has a `PowerShell` tool.
+4. [x] `hooks/hooks.yaml` with neutral events mapped per agent in `targets.toml` (`hooks_format`, `hook_events`, `hook_block`, `hook_trust`); `nak hook` runner (neutral payload, per-agent block convention, fails open); vendor hooks are never wired unless listed. `log-skill-use` (Claude Code only), `session-check`, and the `kit-block` fixture (off by default).
+5. [x] `permissions/<agent>.*` merged as-is (Claude JSON key by key, Codex TOML into nak's blocks; Antigravity not documented, skipped); prompt-replacing keys stop the plan. Codex blocks now put top-level keys at the top of `config.toml` and are checked to parse to exactly the user's settings plus nak's (found while testing: a top-level key appended after the user's last table would have silently moved into it).
+6. [x] A profile's `tools` in `nak run`: Claude Code `--tools` (plus `Skill`); Codex and Antigravity refuse.
+   - Fast tests: 11 roles, 19 hooks, 17 permissions/profiles, 3 session tools (plus gap tests). Planted bugs: 43/43 (1 placeholder not counted). Also found: a fast test (`nak test` in test_cli) had been starting a real signed-in Antigravity; it now can't, and the suite runs in ~80 s instead of ~3 min.
 
 **Phase 7: instructions, project scope, doctor.** *Done when* CI passes on a clean container.
 1. [ ] `instructions/global.md`: import line, or a generated copy for Codex; empty writes nothing.

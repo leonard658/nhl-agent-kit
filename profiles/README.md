@@ -31,11 +31,20 @@ frontend-design
   -kit-canary codex      # off for Codex, even though the profile has it
   ```
 - A name that isn't a skill is an error and stops `nak plan`. A deprecated name is a warning and isn't linked. An agent-only skill (`agents/<agent>/`) is linked only into its own agent, whichever list names it.
-- `nak` reads only `.txt` files, so this README is ignored.
+- `nak` reads only `.txt` and `.toml` files, so this README is ignored.
 
-## Planned: profiles hold a whole session setup
+## Profiles that hold a whole session setup
 
-Today a profile is a list of skills. The plan is for a profile to hold everything a session can be given: skills, MCP servers, tool limits. It would move to `profiles/<name>.toml` with one section per kind, and `.txt` would stay valid as skills-only. `nak run` and the TUI launcher apply each part through the agent's own per-session launch flags, and refuse what an agent can't do. MCP comes with phase 8 and tool limits with phase 6; see `BUILD-ORDER.md`.
+`<name>.toml` holds what a session gets besides skills; `.txt` stays valid as skills-only. Two files with the same name (`.txt` and `.toml`) are an error.
+
+```toml
+# profiles/review.toml
+skills = ["help", "fix-root-cause"]
+tools  = ["read", "grep", "glob"]     # neutral names; nak run gives the session only these
+mcp    = ["github"]                   # MCP servers from mcp.yaml (phase 8)
+```
+
+`nak run` applies `tools` through the agent's launch flags (Claude Code `--tools`, plus `Skill`) and refuses it for agents that can't (Codex, Antigravity). `nak deprecate` edits a `.toml` profile's `skills` list in place and refuses if it can't do that safely.
 
 ## Profiles vs roles
 

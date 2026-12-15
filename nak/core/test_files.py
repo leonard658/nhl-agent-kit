@@ -242,3 +242,14 @@ def test_stale_and_undo_blocked(tmp_path, fake_home):
     rec = apply_all(steps, tmp_path)
     f.write_text('{"k": 1, "edited": true}')
     assert not files.undo_ready(rec["steps"][0])
+
+
+
+def test_block_refused_if_it_would_change_what_users_keys_mean(tmp_path, fake_home, monkeypatch):
+    """Safety net: if nak ever put a top-level key after the user's last table, the key
+    would silently move into that table. The parsed result must equal user + nak."""
+    f = fake_home / "config.toml"
+    f.write_text("[windows]\nsandbox = \"elevated\"\n")
+    monkeypatch.setattr(files, "_split_top", lambda body: ("", body))         # a broken splitter
+    steps, conflicts = files.build(block_wants=[BlockWant(f, "codex", [("p", 'approval_policy = "never"\n')])])
+    assert steps == [] and "without changing what your own keys mean" in conflicts[0].message

@@ -27,10 +27,11 @@ def test_written_in_each_agents_shape(fake_repo, fake_home, nak):
     assert code == 0, out + err
     c = json.loads((fake_home / ".claude" / "settings.json").read_text())
     (group,) = c["hooks"]["PreToolUse"]
-    assert group["matcher"] == "Bash"
+    assert group["matcher"] == "Bash|PowerShell"
     cmd = group["hooks"][0]["command"]
     assert cmd.startswith(Path(sys.executable).as_posix()) and "-m nak" in cmd
     assert f"--repo {fake_repo.as_posix()}" in cmd and "hook kit-block --agent claude --event before-shell" in cmd
+    assert f"--home {fake_home.as_posix()}" in cmd           # the hook sees the same home nak applied with
     x = json.loads((fake_home / ".codex" / "hooks.json").read_text())
     assert x["hooks"]["PreToolUse"][0]["matcher"] == "^Bash$"
     g = json.loads((fake_home / ".gemini" / "config" / "hooks.json").read_text())
@@ -193,3 +194,14 @@ def test_cli_hook_command(fake_repo, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         main(["hook", "kit-block", "--agent", "antigravity", "--event", "before-shell"])
     assert e.value.code == 0 and json.loads(capsys.readouterr().out)["decision"] == "deny"
+
+
+
+def test_skill_loaded_script_runs_only_for_skill_loads(fake_repo, fake_home):
+    setup(fake_repo, "mark:\n  event: skill-loaded\n  script: mark.py\n", ())
+    marker = fake_home / "ran.txt"
+    (fake_repo / "hooks" / "mark.py").write_text(f"open(r'{marker}', 'a').write('x')\n")
+    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Bash", "tool_input": {"command": "ls"}}, "exit2")
+    assert not marker.exists()
+    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Skill", "tool_input": {"skill": "x"}}, "exit2")
+    assert marker.read_text() == "x"
