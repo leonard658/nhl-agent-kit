@@ -1,9 +1,12 @@
-"""The nak TUI: Agents, Skills, Profiles, History and Launch tabs on top of nak.core.ops.
+"""The nak TUI: Agents, Skills, Hooks, MCP, Profiles, History, Context and Launch tabs on nak.core.ops.
 
 First iteration, kept plain on purpose (stock widgets, default theme). Everything it
 changes goes through ops: skill toggles become pending changes (ops.preview) that `a`
 applies (ops.apply_changes) and `esc` discards; the plan panel at the bottom always shows
-what `a` would do. It refreshes when ops.fingerprint() changes.
+what `a` would do. It refreshes when ops.fingerprint() changes. Hook and MCP toggles edit
+hooks.yaml / mcp.yaml straight away (as `nak enable --hook`), then show in the plan.
+`n` scaffolds a new skill, hook or MCP server, or hands the terminal to an agent to
+write it (nak author); `p` / `P` / `f` patch and fork a downloaded skill.
 """
 from __future__ import annotations
 
@@ -80,10 +83,108 @@ class AskScreen(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class ConfirmScreen(ModalScreen[bool]):
+    """Text to read (a diff and its audit), then y to go ahead, n or esc to cancel."""
+    BINDINGS = [Binding("y", "yes", "Yes"), Binding("n", "no", "No"), Binding("escape", "no", "Cancel")]
+
+    def __init__(self, title: str, text: str, question: str):
+        super().__init__()
+        self._title, self._text, self._q = title, text, question
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="text-box"):
+            yield Label(self._title, markup=False)
+            yield TextArea(self._text, read_only=True, id="text")
+            yield Label(f"{self._q}  y yes, n no", markup=False)
+
+    def action_yes(self):
+        self.dismiss(True)
+
+    def action_no(self):
+        self.dismiss(False)
+
+
+class ChoiceScreen(ModalScreen[str | None]):
+    """A question with a few buttons; returns the pressed button's key, esc returns None."""
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, question: str, choices: list[tuple[str, str]]):
+        super().__init__()
+        self._q, self._choices = question, choices
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="ask-box"):
+            yield Label(self._q, markup=False)
+            with Horizontal(classes="buttons"):
+                for key, label in self._choices:
+                    yield Button(label, id=f"choice-{key}")
+
+    @on(Button.Pressed)
+    def _pick(self, event: Button.Pressed):
+        self.dismiss(event.button.id.removeprefix("choice-"))
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
+NEW_KINDS = (("skill", "skill"), ("hook", "hook"), ("mcp", "MCP server"))
+
+
+class NewScreen(ModalScreen[dict | None]):
+    """A new skill, hook or MCP server: the fields nak new needs, then Scaffold (nak new)
+    or Draft with agent (nak author). Returns {"how", "kind", "name", ...} or None."""
+    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+
+    def __init__(self, kind: str = "skill", agents: list[str] | None = None):
+        super().__init__()
+        self._kind, self._agents = kind, agents or ["claude"]
+
+    def compose(self) -> ComposeResult:
+        from nak.core.hooks import EVENTS
+        with Vertical(id="new-box"):
+            yield Label("New skill, hook or MCP server")
+            yield Select([(label, k) for k, label in NEW_KINDS], value=self._kind, allow_blank=False, id="new-kind")
+            yield Input(placeholder="name (lowercase-with-hyphens)", id="new-name")
+            yield Input(placeholder="skill: description / hook: what it enforces / MCP: comment", id="new-about")
+            yield Label("hook event")
+            yield Select([(e, e) for e in EVENTS], value=EVENTS[0], allow_blank=False, id="new-event")
+            yield Input(placeholder="MCP server: https://... URL, or the command with its arguments", id="new-server")
+            yield Label("agent to draft with")
+            yield Select([(a, a) for a in self._agents], value=self._agents[0], allow_blank=False, id="new-agent")
+            with Horizontal(classes="buttons"):
+                yield Button("Scaffold", id="new-scaffold", variant="primary")
+                yield Button("Draft with agent", id="new-draft")
+            yield Label("esc cancels. Scaffold writes the files (nak new); Draft starts the agent to write them with you.")
+
+    def values(self) -> dict:
+        def get(q):
+            return self.query_one(q).value
+        return {"kind": get("#new-kind"), "name": get("#new-name").strip(), "about": get("#new-about").strip(),
+                "event": get("#new-event"), "server": get("#new-server").strip(), "agent": get("#new-agent")}
+
+    @on(Button.Pressed, "#new-scaffold")
+    def _scaffold(self):
+        self.dismiss({"how": "scaffold", **self.values()})
+
+    @on(Button.Pressed, "#new-draft")
+    def _draft(self):
+        self.dismiss({"how": "draft", **self.values()})
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
 # ---------------------------------------------------------------- tables with their own keys
 
 class SkillsTable(DataTable):
-    BINDINGS = [Binding("space", "app.toggle", "Toggle"), Binding("enter", "app.show_skill", "Show SKILL.md")]
+    BINDINGS = [Binding("space", "app.toggle", "Toggle"), Binding("enter", "app.show_skill", "Show SKILL.md"),
+                Binding("p", "app.patch", "Patch (vendor)"), Binding("P", "app.patch_save", "Save patch"),
+                Binding("f", "app.fork", "Fork (vendor)")]
+
+
+class EntriesTable(DataTable):
+    """Hooks and MCP tabs: one row per hooks.yaml / mcp.yaml entry."""
+    BINDINGS = [Binding("space", "app.toggle_entry", "On / off"), Binding("enter", "app.show_entry", "Details")]
 
 
 class ProfilesTable(DataTable):
@@ -103,8 +204,9 @@ class NakApp(App):
     #plan { height: auto; max-height: 12; border: round $primary; padding: 0 1; }
     #status { height: 1; padding: 0 1; }
     #filter { margin: 0 0 1 0; }
-    #text-box, #ask-box { width: 90%; height: 80%; border: thick $primary; background: $surface; padding: 1; }
-    #ask-box { height: auto; }
+    #text-box, #ask-box, #new-box { width: 90%; height: 80%; border: thick $primary; background: $surface; padding: 1; }
+    #ask-box, #new-box { height: auto; }
+    .buttons { height: auto; }
     #launch-left { width: 40; }
     #launch-skills { height: 1fr; }
     #launch-info { height: auto; padding: 1 0; }
@@ -113,6 +215,7 @@ class NakApp(App):
         Binding("a", "apply", "Apply plan"),
         Binding("escape", "discard", "Discard pending"),
         Binding("slash", "search", "Search skills"),
+        Binding("n", "new", "New skill / hook / MCP"),
         Binding("r", "refresh", "Refresh"),
         Binding("q", "quit", "Quit"),
     ]
@@ -138,6 +241,10 @@ class NakApp(App):
             with TabPane("Skills", id="skills"):
                 yield Input(placeholder="/ to search skills", id="filter")
                 yield SkillsTable(id="skills-table", cursor_type="cell")
+            with TabPane("Hooks", id="hooks"):
+                yield EntriesTable(id="hooks-table", cursor_type="row")
+            with TabPane("MCP", id="mcp"):
+                yield EntriesTable(id="mcp-table", cursor_type="row")
             with TabPane("Profiles", id="profiles"):
                 yield ProfilesTable(id="profiles-table", cursor_type="row")
             with TabPane("History", id="history"):
@@ -202,6 +309,7 @@ class NakApp(App):
         self.fill_skills()
         self.fill_profiles()
         self.fill_history()
+        self.fill_entries()
         self.fill_context()
         self.fill_launch_choices()
 
@@ -294,7 +402,8 @@ class NakApp(App):
         for r in rows:
             t.add_row(r["name"], r["state"], f"{r['linked']} / {r['active']}", r["skills_folder"], key=r["id"])
 
-    FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "profiles": "#profiles-table",
+    FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
+             "profiles": "#profiles-table",
              "history": "#history-table", "context": "#context-table", "launch": "#launch-agent"}
 
     @on(TabbedContent.TabActivated)
@@ -410,6 +519,230 @@ class NakApp(App):
         self.reload()
         self.load_agents()
         self.say("Refreshed.")
+
+    # ---- hooks and MCP servers
+
+    def _entry_rows(self, kind: str) -> list[dict]:
+        return ops.hook_rows()["hooks"] if kind == "hook" else ops.mcp_rows()["servers"]
+
+    def fill_entries(self):
+        for kind, table_id in (("hook", "#hooks-table"), ("mcp", "#mcp-table")):
+            t = self.query_one(table_id, DataTable)
+            row = t.cursor_coordinate
+            t.clear(columns=True)
+            try:
+                rows = self._entry_rows(kind)
+            except CoreError as e:
+                self.fail(e)
+                continue
+            t.add_column("hook" if kind == "hook" else "server", key="name")
+            for a in self.state.agents:
+                t.add_column(a, key=a)
+            t.add_column("event" if kind == "hook" else "runs", key="what")
+            for r in rows:
+                t.add_row(r["name"], *[r["agents"][a] for a in self.state.agents],
+                          r["event"] if kind == "hook" else r["how"][:60], key=r["name"])
+            if t.row_count:
+                t.cursor_coordinate = (min(row.row, t.row_count - 1), 0)
+
+    def _entry(self):
+        tab = self.query_one(TabbedContent).active
+        if tab not in ("hooks", "mcp"):
+            return None, None
+        t = self.query_one(f"#{tab}-table", DataTable)
+        if not t.row_count:
+            return None, None
+        return ("hook" if tab == "hooks" else "mcp"), t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
+
+    def action_toggle_entry(self):
+        kind, name = self._entry()
+        if name is None:
+            return
+        cur = next((r for r in self._entry_rows(kind) if r["name"] == name), None)
+        if cur is None:
+            return
+        try:
+            d = ops.set_entry_enabled(kind, name, not cur["enabled"])
+        except CoreError as e:
+            self.fail(e)
+            return
+        self.reload()
+        self.say(f"{kind} {name} is now {'on' if d['on'] else 'off'} in {d['file']} (space again reverts). "
+                 "The plan shows it; a applies. Commit the file to share it.")
+
+    def action_show_entry(self):
+        import json
+        kind, name = self._entry()
+        if name is None:
+            return
+        r = next((x for x in self._entry_rows(kind) if x["name"] == name), None)
+        if r is None:
+            return
+        text = json.dumps(r, indent=2)
+        if kind == "hook":
+            try:
+                text += "\n\n--- " + r["script"] + "\n" + (self.state.repo / r["script"]).read_text(encoding="utf-8")
+            except OSError:
+                pass
+        self.push_screen(TextScreen(f"{kind} {name}", text))
+
+    # ---- new skill, hook, MCP server
+
+    def action_new(self):
+        tab = self.query_one(TabbedContent).active
+        kind = {"hooks": "hook", "mcp": "mcp"}.get(tab, "skill")
+        self.push_screen(NewScreen(kind, list(self.state.agents)), self._new_done)
+
+    def _new_done(self, v: dict | None):
+        if not v:
+            return
+        if v["how"] == "draft":
+            self.hand_to_agent(v["kind"], v["name"] or None, v["agent"], v["about"] or None)
+            return
+        if not v["name"]:
+            self.say("A name is needed to scaffold.")
+            return
+        try:
+            if v["kind"] == "skill":
+                d = ops.new_skill(v["name"], description=v["about"] or None)
+                msg = f"Created {d['path']}/ (SKILL.md, tests.yaml). Fill them in, then nak test {d['name']}."
+            elif v["kind"] == "hook":
+                d = ops.new_hook(v["name"], v["event"], about=v["about"] or None)
+                msg = (f"Created {d['script']} (off). Write the check, try it with nak hook {d['name']} "
+                       f"--agent claude --event {d['event']} --sample, then space on the Hooks tab turns it on.")
+            else:
+                d = ops.new_mcp(v["name"], about=v["about"] or None, **self._server(v["server"]))
+                msg = f"Added {d['name']} to mcp.yaml. The plan shows where it goes; a applies."
+        except CoreError as e:
+            self.fail(e)
+            return
+        self.reload()
+        self.say(msg)
+
+    @staticmethod
+    def _server(text: str) -> dict:
+        import shlex
+        if not text:
+            raise CoreError("bad_server", "give the server's URL, or the command that starts it")
+        if text.startswith(("http://", "https://")):
+            return {"url": text}
+        parts = shlex.split(text)
+        return {"command": parts[0], "args": parts[1:]}
+
+    def hand_to_agent(self, topic: str, name: str | None, agent: str, brief: str | None = None):
+        """nak author: the agent gets this terminal; the TUI comes back when it exits."""
+        try:
+            ops.author(topic, name, agent, brief, dry_run=True)        # refuse before suspending
+            with self.hand_over():
+                out = ops.author(topic, name, agent, brief)
+        except CoreError as e:
+            self.fail(e)
+            return
+        self.last_launch = out
+        self.say(f"{agent} exited with code {out['exit_code']}.")
+        self.reload()
+
+    # ---- patch and fork (downloaded skills)
+
+    def _vendor_skill(self):
+        name, _ = self._cell()
+        if name is None:
+            return None
+        if self.state.skills[name].source != "vendor":
+            self.say(f"{name} is your own skill: edit it in place. p / P / f are for downloaded skills (vendor/).")
+            return None
+        return name
+
+    def action_patch(self):
+        name = self._vendor_skill()
+        if name is None:
+            return
+
+        def picked(how):
+            if how == "agent":
+                self.hand_to_agent("patch", name, "claude")
+            elif how == "self":
+                try:
+                    d = ops.patch_start(name)
+                except CoreError as e:
+                    self.fail(e)
+                    return
+                self.say(f"Edit {name} in {d['path']}, then P here saves it (diff and audit first).")
+        self.push_screen(ChoiceScreen(f"Patch {name}: small edits kept across upstream updates.",
+                                      [("self", "I'll edit the copy"), ("agent", "Edit with agent (claude)")]), picked)
+
+    @staticmethod
+    def _findings_text(findings) -> list[str]:
+        out = []
+        for f in findings:
+            f = f if isinstance(f, dict) else f.to_dict()
+            out.append(f"{f['level'].upper():<8} {f['code']:<15} {f['file']}  {f['message']}")
+        return out
+
+    def action_patch_save(self):
+        name = self._vendor_skill()
+        if name is None:
+            return
+        try:
+            c = ops.patch_check(name)
+        except CoreError as e:
+            self.fail(e)
+            return
+        if c.note == "no changes":
+            c.discard()
+            self.say(f"No changes to {name}; nothing to save.")
+            return
+        n = c.counts
+        text = "\n".join([*c.diff, "", "--- audit", *self._findings_text(c.findings),
+                          f"{n['block']} block, {n['confirm']} to confirm, {n['info']} info"])
+        if c.blocked:
+            c.discard()
+            self.push_screen(TextScreen(f"patch {name}: blocked by the audit; nothing changed", text))
+            return
+
+        def done(yes):
+            try:
+                if yes:
+                    r = ops.vendor_take(c)
+                    self.say(f"{r['dest']} and skills.lock updated; {r['commit_note']}.")
+                    self.reload()
+                else:
+                    self.say("Cancelled; nothing changed (the edited copy is kept).")
+            except CoreError as e:
+                self.fail(e)
+            finally:
+                c.discard()
+        self.push_screen(ConfirmScreen(f"patch {name} -> {c.patch_rel}", text, "Save the patch and commit?"), done)
+
+    def action_fork(self):
+        name = self._vendor_skill()
+        if name is None:
+            return
+        try:
+            d = ops.fork_check(name)
+        except CoreError as e:
+            self.fail(e)
+            return
+        lines = [f"{d['from']} -> {d['to']} (from {d['source']} at {d['ref'][:12]})",
+                 "Its skills.lock entry and patch go; nak update stops tracking it. The name stays.", ""]
+        lines += [f"note: {x}" for x in d["notes"]]
+        lines += ["--- audit", *self._findings_text(d["findings"])]
+        if d["blocked"]:
+            self.push_screen(TextScreen(f"fork {name}: blocked by the audit; nothing changed", "\n".join(lines)))
+            return
+
+        def done(yes):
+            if not yes:
+                self.say("Cancelled; nothing changed.")
+                return
+            try:
+                r = ops.fork(d)
+            except CoreError as e:
+                self.fail(e)
+                return
+            self.say(f"{r['to']} is yours now; {r['commit_note']}. The plan relinks it; a applies.")
+            self.reload()
+        self.push_screen(ConfirmScreen(f"fork {name}", "\n".join(lines), f"Move {name} into {d['to']} and commit?"), done)
 
     # ---- profiles
 

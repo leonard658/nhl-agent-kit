@@ -573,6 +573,44 @@ def set_entry_enabled(kind: str, name: str, on: bool) -> dict:
     return author.set_entry_enabled(load(), kind, name, on)
 
 
+def hook_rows() -> dict:
+    """hooks.yaml entries for the TUI: per agent "on", "off" (listed, enabled: false) or
+    "-" (the agent doesn't get it: not in agents, or it has no such event)."""
+    from nak.core import hooks as hooksmod
+    st = load()
+    problems: list = []
+    rows = []
+    for h in hooksmod.load_hooks(st.repo, problems):
+        per = {}
+        for a, ag in st.agents.items():
+            gets = (h.agents is None or a in h.agents) and h.event in (ag.config.get("hook_events") or {})
+            per[a] = ("on" if h.enabled else "off") if gets else "-"
+        rows.append({"name": h.name, "event": h.event, "script": _rel(st, h.script), "enabled": h.enabled,
+                     "agents": per, "match": h.match, "timeout": h.timeout})
+    return {"hooks": rows, "problems": [p.message for p in problems]}
+
+
+def mcp_rows() -> dict:
+    """mcp.yaml servers for the TUI: per agent "on", "off" or "-" (not for that agent, or
+    an mcp_config.json agent (Antigravity), which can't take a token or env var names)."""
+    from nak.core import mcp as mcpmod
+    st = load()
+    problems: list = []
+    rows = []
+    for s in mcpmod.load_servers(st.repo, problems):
+        per = {}
+        for a, ag in st.agents.items():
+            how = ag.config.get("mcp") or ""
+            gets = (s.agents is None or a in s.agents) and bool(how)
+            if how.endswith(".json") and mcpmod.antigravity_json(s) is None:
+                gets = False                                # can't take a token or env var names
+            per[a] = ("on" if s.enabled else "off") if gets else "-"
+        how = s.url or " ".join([s.command or "", *s.args]).strip()
+        rows.append({"name": s.name, "how": how, "enabled": s.enabled, "agents": per,
+                     "token_env": s.token_env, "env_vars": s.env_vars, "tools": s.tools, "approve": s.approve})
+    return {"servers": rows, "problems": [p.message for p in problems]}
+
+
 def sample_hook_input(agent: str, event: str) -> str:
     """A made-up payload in the agent's own shape, for trying a hook by hand
     (nak hook <name> --agent X --event Y --sample)."""

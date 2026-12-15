@@ -247,6 +247,8 @@ Library skills never fire on their own. That's the trade-off: the agent picks mi
 
 `nak/skills/` holds nak's own tools for working on the kit, shipped inside the package rather than kept as content: `nak-author` (write a new skill, hook or MCP server with the user, through `nak new`; one reference per topic) and `skill-scout` (find, vet, import, patch, fork and update other people's skills). They are never linked, never in a profile and can't be enabled or deprecated, so they cost no context. `nak list --library` and `nak show` include them (tagged with source `nak`), so `help` still reaches them mid-session, and `nak guide [<skill> [<topic>]]` prints one or a single reference file. Their names are reserved: a repo skill or role with the same name is an error.
 
+Checked live 2026-12-15: `nak test nak-author` passed 21/21 (each agent loaded it for skill, hook and MCP requests, not for importing a skill, renaming a variable or `/kit enable`, and its control didn't load it).
+
 **Writing with an agent.** `nak author <skill|hook|mcp|find|patch|fork> [name] [--agent a] [--brief "…"]` starts an agent in the kit repo with an opening prompt for that job. Claude Code gets the shipped skill for that session only (`--add-dir`, like `nak run`), on top of what's linked now. Codex and Antigravity can't add a skill for one session, so their prompt tells them to run `nak guide <skill> <topic>` and follow it. `--dry-run` prints the command. Inside a running session, `/kit new skill`, `/kit patch <skill>` and so on do the same through `nak guide`. Each agent's way of taking an opening prompt is `prompt_flag` in `targets.toml`.
 
 Lessons from the live proof (`nak/test_live_help.py`, all three agents):
@@ -648,17 +650,19 @@ Rules: each capability comes from one place (`nak doctor` flags plugin skills th
 
 The main interface is a terminal UI built with Textual (the optional `nak[tui]` extra, pinned to the tested version; the CLI needs only the standard library). It runs the same on a laptop, a server over SSH and inside tmux.
 
-**Built so far (phase 3, a deliberately plain first iteration):** five tabs, all on `core.ops`. Each tab focuses its table when it opens.
+**Built so far (phase 3, a deliberately plain first iteration, plus authoring):** these tabs, all on `core.ops`. Each tab focuses its table when it opens.
 
 | Tab | Keys |
 | --- | --- |
 | Agents | installed / signed in (checked in the background), skills linked out of active |
-| Skills | skills × agents grid; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches. Changed cells show `*` |
+| Skills | skills × agents grid; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches. Changed cells show `*`. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
+| Hooks | `hooks.yaml` entries × agents (`on`, `off`, `-` = not for that agent); `space` turns one on or off in `hooks.yaml` straight away (space again reverts), `enter` shows its settings and script |
+| MCP | `mcp.yaml` servers × agents, the same keys |
 | Profiles | `enter` switches this machine's profile, `s` saves the current set as a new profile |
 | History | the change journal; `u` undoes the newest apply |
 | Launch | pick an agent and a profile, tick or untick skills for a one-off set, then Start. What the agent can't do for one session greys Start out with the reason; Start hands the terminal to the agent and the TUI comes back when it exits |
 
-The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch); `esc` discards pending toggles; `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges and the other tabs below (they arrive with their phases).
+`n` on any tab opens a form for a new skill, hook or MCP server: **Scaffold** runs `nak new`, **Draft with agent** hands the terminal to `nak author` and comes back when the agent exits. The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch or a hook turned on); `esc` discards pending skill toggles (hook and MCP toggles are already file edits); `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges and the other tabs below (they arrive with their phases).
 
 **Structure.** The CLI and the TUI are two front-ends on one Python core. Only the core touches disk or calls agents' own CLIs, so the two can't behave differently.
 
@@ -904,4 +908,9 @@ What's built but not yet shown to work end to end, as of 2026-12-14. Each item s
 - **`nak add` / `nak update` against a real remote.** Proven with local git repos as upstreams; a GitHub clone hasn't run. `nak update`'s test step ran with a stand-in in the fast tests; `nak test` itself is proven live.
 - **nak's own hooks inside an agent.** `log-skill-use` and `session-check` are tested through the runner, not in a live agent session.
 - **`nak run` with a profile's `tools` or `mcp`.** The flags were proven live in spikes and the commands in fast tests (`--dry-run`); no session has been started with them through `nak run`.
+**Authoring (nak new, nak author, TUI)**
+
+- **`nak author` in a real session.** The commands are proven with `--dry-run` and a fake agent; no real agent has been started through `nak author` or the TUI's Draft button. Codex and Antigravity need `nak` on PATH to run `nak guide`.
+- **`nak test skill-scout`** since it moved into `nak/skills/` hasn't been run.
+
 - **CI's weekly path.** The scheduled `nak outdated` job (opening an issue) hasn't run yet; the push job passes. Antigravity has no Linux install for `nak doctor --ci`. Docker Desktop wasn't running, so no local container run.
