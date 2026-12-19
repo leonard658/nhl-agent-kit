@@ -131,14 +131,18 @@ def cmd_list(args):
         if any(r["status"] != "applied" for r in d["builtins"]):
             lines.append("pending ones take effect after nak apply, in new sessions")
         return Result(d, "\n".join(lines))
-    d = ops.list_skills(which)
+    if which == "builtin" and args.group:
+        raise NakError("bad_usage", "--group is for skills, not built-ins", EXIT_USAGE)
+    d = ops.list_skills(which, args.group)
     if not args.json:
         _problems_text(d["problems"])
     if which == "library":
-        # what the help skill reads: one line per skill; agent-only skills say which agent
+        # what the help skill reads: one line per skill; [group] if it's in one;
+        # agent-only skills say which agent
         def line(r):
+            group = f" [{r['group']}]" if r.get("group") else ""
             only = f" ({r['agent']} only)" if r["agent"] else ""
-            return f"{r['name']}{only}: {r['description']}"
+            return f"{r['name']}{group}{only}: {r['description']}"
         text = "\n".join(line(r) for r in d["skills"]) or "(no library skills)"
     elif which == "deprecated":
         rows = [(r["name"], (r.get("deprecated") or {}).get("date") or "-",
@@ -150,11 +154,13 @@ def cmd_list(args):
         text = "\n".join([fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows]) \
             if rows else "(no deprecated skills)"
     else:
-        rows = [(r["name"], r["status"],
+        rows = [(r["name"], r.get("group") or "-", r["status"],
                  ",".join(r["active_for"]) if r["active_for"] else (f"{r['agent']} only" if r["agent"] else "-"),
                  r["path"]) for r in d["skills"]]
-        heads = ("SKILL", "STATUS", "AGENTS", "PATH")
-        w = [max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
+        heads = ("SKILL", "GROUP", "STATUS", "AGENTS", "PATH")
+        if not any(r.get("group") for r in d["skills"]):        # no categories: no GROUP column
+            rows, heads = [r[:1] + r[2:] for r in rows], heads[:1] + heads[2:]
+        w =[max([len(h)] + [len(r[i]) for r in rows]) for i, h in enumerate(heads)]
         fmt = "  ".join(f"{{:<{x}}}" for x in w)
         text = "\n".join([f"profile: {d['profile']}", fmt.format(*heads).rstrip()]
                          + [fmt.format(*r).rstrip() for r in rows])
@@ -505,7 +511,7 @@ def cmd_patch(args):
 
 def cmd_fork(args):
     from nak.core import ops
-    d = ops.fork_check(args.skill)
+    d = ops.fork_check(args.skill, args.group)
     public = {k: v for k, v in d.items() if k not in ("lock_text", "vendor_hash")}
     if not args.json:
         lines = [f"fork {d['skill']}: {d['from']} -> {d['to']} (from {d['source']} at {d['ref'][:12]})",
@@ -526,7 +532,7 @@ def cmd_fork(args):
 def cmd_new(args):
     from nak.core import ops
     if args.kind == "skill":
-        d = ops.new_skill(args.name, args.agent, args.description)
+        d = ops.new_skill(args.name, args.agent, args.description, args.group)
         steps = ["fill in SKILL.md (start with the description) and tests.yaml",
                  f"nak test {d['name']}", f"nak enable {d['name']}, or leave it in the library for help",
                  "nak plan, then nak apply", "commit it"]
@@ -677,7 +683,7 @@ def _yes(p):
 
 
 def _toggle_args(p):
-    p.add_argument("skill", nargs="?")
+    p.add_argument("skill", nargs="?", help="a skill, or a group ending in / (frontend/: every skill in it)")
     p.add_argument("--agent", help="only this agent (skills)")
     p.add_argument("--hook", metavar="NAME", help="a hooks.yaml entry instead of a skill")
     p.add_argument("--mcp", metavar="NAME", help="an mcp.yaml server instead of a skill")
@@ -690,6 +696,7 @@ def _new_args(p):
     sk.add_argument("name")
     sk.add_argument("--agent", help="a skill only this agent can use (name needs its prefix, e.g. cc-)")
     sk.add_argument("--description", help="one line: what it does, then when to use it")
+    sk.add_argument("--group", help="a category folder to put it in, e.g. frontend or frontend/react")
     from nak.core.hooks import EVENTS
     hk = kinds.add_parser("hook", help="hooks/<name>.py|.sh from a template and a hooks.yaml entry (off)",
                           parents=[common_options(True)])
@@ -726,7 +733,8 @@ COMMANDS = {
     "undo":      ("Revert the last apply", lambda p: None),
     "list":      ("Everything with source, scope and status", lambda p: (
                     g := p.add_mutually_exclusive_group(),
-                    [g.add_argument(f"--{f}", action="store_true") for f in ("enabled", "library", "builtin", "deprecated")])),
+                    [g.add_argument(f"--{f}", action="store_true") for f in ("enabled", "library", "builtin", "deprecated")],
+                    p.add_argument("--group", help="only skills in this group and the groups below it"))),
     "show":      ("Print a skill's SKILL.md", lambda p: p.add_argument("skill")),
     "guide":     ("Print a skill nak ships (nak/skills/), or one of its topics", lambda p: (
                     p.add_argument("skill", nargs="?", help="nak-author or skill-scout; none lists them"),
@@ -761,7 +769,9 @@ COMMANDS = {
                     g.add_argument("--discard", action="store_true", help="throw the edited copy away"),
                     g.add_argument("--remove", action="store_true", help="drop the patch: back to upstream's files"),
                     _yes(p))),
-    "fork":      ("Move a vendor skill into core/ to make it your own", lambda p: (p.add_argument("skill"), _yes(p))),
+    "fork":      ("Move a vendor skill into core/ to make it your own", lambda p: (
+                    p.add_argument("skill"), _yes(p),
+                    p.add_argument("--group", help="a category folder to put it in, e.g. frontend"))),
     "new":       ("Scaffold a new skill", lambda p: _new_args(p)),
     "author":    ("Write a skill, hook or MCP server (or find, patch, fork one) with an agent", lambda p: (
                     p.add_argument("topic", choices=("skill", "hook", "mcp", "find", "patch", "fork")),

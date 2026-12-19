@@ -9,7 +9,7 @@ agents/
 └── antigravity/   # Antigravity only
 ```
 
-Each subfolder holds skill folders in the same format as `core/` (`<skill>/SKILL.md`, optional `tests.yaml`, `scripts/`).
+Each subfolder holds skill folders in the same format as `core/` (`<skill>/SKILL.md`, optional `tests.yaml`, `scripts/`), at the top or in category folders at any depth (`agents/claude/frontend/cc-review/`), with the same rules as `core/README.md` "Category folders". A group such as `frontend/` covers matching skills in `core/` and in every `agents/<agent>/`; agent-only ones still go only to their agent.
 
 ## When a skill belongs here
 
@@ -22,7 +22,7 @@ It uses something only one agent has: Claude-only frontmatter, a Codex `agents/o
 
 ## How nak uses it
 
-`nak` links `agents/<agent>/<skill>/` only into that agent's skills folder, and only if the skill is active.
+`nak` links `agents/<agent>/[<group>/]<skill>/` only into that agent's skills folder, by its name, and only if the skill is active. `nak new skill <name> --agent <agent> [--group <g>]` creates one.
 
 ## Adding or removing an agent
 

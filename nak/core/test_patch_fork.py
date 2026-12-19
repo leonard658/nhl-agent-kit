@@ -226,3 +226,11 @@ def test_fork_refuses_if_changed_since_check(repo, up, nak):
     with pytest.raises(vendor.VendorError) as e:
         ops.fork(check)
     assert e.value.code == "stale" and vdir(repo).is_dir() and not (repo / "core" / "fx").exists()
+
+
+def test_fork_into_a_group(repo, up, nak):
+    assert add(nak, up)[0] == 0
+    code, out, err = nak("fork", "fx", "--group", "kit-cat", "--yes")
+    assert code == 0, out + err
+    assert (repo / "core" / "kit-cat" / "fx" / "SKILL.md").is_file()
+    assert json.loads(nak("show", "fx", "--json")[1])["data"]["group"] == "kit-cat"

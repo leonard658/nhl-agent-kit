@@ -495,3 +495,15 @@ def test_context_tab(world, fake_repo):
     (fake_repo / "roles").mkdir()
     (fake_repo / "roles" / "kit-reader.md").write_text("---\nname: kit-reader\ndescription: x\n---\nbody\n")
     context()
+
+
+@tui()
+async def groups_column(app, pilot):
+    assert cell(app, "kit-grouped", "group") == "kit-cat" and cell(app, "lib-skill", "group") == ""
+    await pilot.press("slash", "k", "i", "t", "-", "c", "a", "t")
+    assert [r.value for r in table(app, "skills-table").rows] == ["kit-grouped"]
+
+
+def test_skills_tab_shows_groups_and_search_matches_them(world):
+    add_skill(world, "core/kit-cat/kit-grouped")
+    groups_column()

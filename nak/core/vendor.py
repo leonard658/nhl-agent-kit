@@ -621,13 +621,17 @@ def prepare_patch(st: State, name: str, remove: bool = False) -> Candidate:
 
 # ---------------------------------------------------------------- fork (make it your own)
 
-def fork_check(st: State, name: str) -> dict:
-    """Where a vendor skill would move and what goes with it. Writes nothing."""
+def fork_check(st: State, name: str, group: str | None = None) -> dict:
+    """Where a vendor skill would move (core/[<group>/]<name>, or agents/<a>/[<group>/]<name>
+    for a skill locked to one agent) and what goes with it. Writes nothing."""
+    from nak.core.author import check_group
     e = _locked(st, name)
     if e.agents and len(e.agents) > 1:
         raise VendorError("fork_scoped", f"{name} is limited to {', '.join(e.agents)} in skills.lock; a skill of "
                                          "your own goes to every agent (core/) or to one (agents/<agent>/)")
-    dest = f"agents/{e.agents[0]}/{name}" if e.agents else f"core/{name}"
+    root = f"agents/{e.agents[0]}" if e.agents else "core"
+    group = check_group(st, group, st.repo / root)
+    dest = f"{root}/{group}/{name}" if group else f"{root}/{name}"
     if (st.repo / dest).exists():
         raise VendorError("exists", f"{dest} already exists")
     folder = e.folder(st.repo)

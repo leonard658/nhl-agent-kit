@@ -13,6 +13,8 @@ deprecated/
 └── vendor/<owner>/<skill>/
 ```
 
+A skill from a category folder keeps its path (`deprecated/core/frontend/react/<skill>/`); `nak deprecate` removes category folders it leaves empty, and `nak restore` puts the skill back in its category.
+
 Each retired skill has a `DEPRECATED.md` beside its `SKILL.md`: date, reason, and replacement if any.
 
 ## Commands

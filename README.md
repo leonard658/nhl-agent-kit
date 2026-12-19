@@ -116,7 +116,9 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 ├── core/                 # my skills, agent-neutral, any agent can use them
 │   ├── help/SKILL.md     # the catalog skill, always on
 │   ├── kit/SKILL.md      # /kit bridge to nak
-│   └── fix-root-cause/   # + tests.yaml per skill
+│   ├── fix-root-cause/   # + tests.yaml per skill
+│   └── frontend/         # optional category folders, any depth
+│       └── frontend-design/
 ├── agents/
 │   ├── claude/           # my Claude-only skills
 │   ├── codex/
@@ -213,8 +215,11 @@ All three agents read the same `SKILL.md` format (the Agent Skills open standard
 - `nak` only changes or removes what it made: links (symlinks or junctions) that point into this repo, and copies carrying its `.nak-copy` marker. Anything else in an agent's folder is left alone; if it has the same name as a wanted skill, the plan shows a conflict and skips it.
 - Link modes: a symlink; on Windows without Developer Mode, a directory junction (same effect, no special rights); `--copy` as a last resort, or for tools that won't follow links. A copy holds a `.nak-copy` marker with its source and content hash, and is refreshed when the skill changes.
 - Agents that read the same folder (e.g. `~/.agents/skills`) share one link.
+- Links are flat. A skill in a category folder (`core/frontend/react/react-hooks/`) is linked by its name (`~/.claude/skills/react-hooks`); categories only organize the repo.
 
-**Writing skills:** `nak new skill <name>` starts one: it checks the name against every skill, role and lock entry, writes `SKILL.md` and a `tests.yaml` template, and confirms the folder loads.
+**Categories.** Under `core/` and `agents/<agent>/`, a folder without a `SKILL.md` is a category and may hold skills or more categories. The path to a skill is its group (`frontend/react`). `nak list` shows it and takes `--group`; profiles, `nak enable` and `nak disable` take `frontend/` for every skill in that group and below. Details in `core/README.md`.
+
+**Writing skills:** `nak new skill <name> [--group <category>]` starts one: it checks the name against every skill, role and lock entry, writes `SKILL.md` and a `tests.yaml` template, and confirms the folder loads.
 
 - Core skills must not assume a specific agent.
 - Scripts inside skills use relative paths and plain bash or Python.
@@ -237,7 +242,7 @@ Every linked skill costs context: agents load each one's name and description at
 
 `core/help/SKILL.md` is always on. Its description names the subject areas the library covers (deploys, migrations, scraping, PDFs, writing, …) so the agent knows when to call it. It tells the agent to:
 
-1. Run `nak list --library` to get every library skill's name and description.
+1. Run `nak list --library` to get every library skill's name, group (`[frontend]`) and description; `--group <g>` narrows a long list.
 2. Run `nak show <skill>` to print the one that fits.
 3. Follow it in the current session. Nothing is linked, so no restart.
 
@@ -540,8 +545,8 @@ Retired skills move to `deprecated/` instead of being deleted. They're never lin
 
 ```
 deprecated/
-├── core/<skill>/
-├── agents/<name>/<skill>/
+├── core/[<group>/]<skill>/
+├── agents/<name>/[<group>/]<skill>/
 └── vendor/<owner>/<skill>/
 ```
 
@@ -655,7 +660,7 @@ The main interface is a terminal UI built with Textual (the optional `nak[tui]` 
 | Tab | Keys |
 | --- | --- |
 | Agents | installed / signed in (checked in the background), skills linked out of active |
-| Skills | skills × agents grid; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches. Changed cells show `*`. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
+| Skills | skills × agents grid with each skill's group; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches names, groups and descriptions. Changed cells show `*`. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
 | Hooks | `hooks.yaml` entries × agents (`on`, `off`, `-` = not for that agent); `space` turns one on or off in `hooks.yaml` straight away (space again reverts), `enter` shows its settings and script |
 | MCP | `mcp.yaml` servers × agents, the same keys |
 | Profiles | `enter` switches this machine's profile, `s` saves the current set as a new profile |
@@ -725,22 +730,22 @@ nak/
 | `nak sync [--prune] [--yes]` | `git pull --ff-only` (if the branch has an upstream), plan, apply; `--prune` removes links for dropped agents |
 | `nak plan` / `nak apply [--yes]` | Show / apply pending changes. `apply` shows the plan and asks first; `--yes` skips the question (required when not interactive). `--mode symlink\|junction\|copy` overrides the link mode |
 | `nak undo` | Revert the last apply |
-| `nak list [--enabled \| --library \| --builtin \| --deprecated]` | Everything with source, scope and status |
+| `nak list [--enabled \| --library \| --builtin \| --deprecated] [--group g]` | Everything with group, source, scope and status; `--group` keeps one category and those below it |
 | `nak show <skill>` | Print a skill's `SKILL.md` |
 | `nak guide [<skill> [<topic>]]` | Print a skill nak ships (`nak/skills/`) or one of its topics; with no name, list them |
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
-| `nak enable` / `nak disable <skill> [--agent X]` | Change the active set. `--hook <name>` / `--mcp <name>` instead turn a `hooks.yaml` / `mcp.yaml` entry on or off (its `enabled` key, comments kept) |
+| `nak enable` / `nak disable <skill \| group/> [--agent X]` | Change the active set (`frontend/`: every skill in that group and below). `--hook <name>` / `--mcp <name>` instead turn a `hooks.yaml` / `mcp.yaml` entry on or off (its `enabled` key, comments kept) |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
 | `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
 | `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
-| `nak new skill <name> [--agent a] [--description …]` | Scaffold `core/<name>/` (or `agents/<a>/<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
+| `nak new skill <name> [--agent a] [--group g] [--description …]` | Scaffold `core/[<g>/]<name>/` (or `agents/<a>/[<g>/]<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
 | `nak new hook <name> --event E [--lang py\|sh] [--match agent=M] [--agents a,b] [--timeout N] [--about …]` | Scaffold `hooks/<name>.py\|.sh` from a template and add its `hooks.yaml` entry, **off**; prints the script's audit; commits nothing |
 | `nak new mcp <name> (--url U \| --command C [--arg A …] \| --script S) [--token-env V] [--env-var V …] [--tools a,b] [--approve] [--agents a,b]` | Add an `mcp.yaml` entry, checked by the same loader as `nak plan` (secret values refused); commits nothing |
 | `nak author <skill\|hook\|mcp\|find\|patch\|fork> [name] [--agent a] [--brief …] [--dry-run]` | Start an agent in the kit repo to write that thing with you, with `nak-author` or `skill-scout` loaded for that session (Claude Code) or read through `nak guide` (others); returns the agent's exit code |
 | `nak outdated` | Vendor skills behind upstream, or whose source or folder is gone |
 | `nak update <skill> [--ref R] [--force] [--yes]` | Diff + audit + test of the new version, then take it and commit (no push); `--force` takes it despite failing tests |
 | `nak patch <skill> [--save \| --discard \| --remove] [--yes]` | Edit a vendor skill as a patch: copy to edit, then save it as `patches/<skill>.patch` and commit (no push) |
-| `nak fork <skill> [--yes]` | Move a vendor skill into `core/` (or `agents/<agent>/`) to make it your own; drops its lock entry and patch, commits (no push) |
+| `nak fork <skill> [--group g] [--yes]` | Move a vendor skill into `core/[<g>/]` (or `agents/<agent>/[<g>/]`) to make it your own; drops its lock entry and patch, commits (no push) |
 | `nak audit [<skill> \| <folder> \| --vendor]` | Security checks; exits 1 if anything blocks |
 | `nak test <skill> [--agent X]` | Run the skill's `tests.yaml` in each signed-in agent; exits 1 if a case fails |
 | `nak deprecate <skill> --reason … [--replaced-by s]` / `nak deprecate --agent <name>` | Retire a skill or an agent |

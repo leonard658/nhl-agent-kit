@@ -4,14 +4,14 @@ Named active sets for the **main** agent session: which skills are linked (alway
 
 ## What goes here
 
-`<name>.txt`, one skill name per line. `#` starts a comment.
+`<name>.txt`, one skill name per line. `#` starts a comment. A line ending in `/` names a group of skills (a category folder, `core/README.md`): every skill in it and in the groups below it, including ones added later.
 
 ```
 # profiles/web.txt
 help
 kit
 fix-root-cause
-frontend-design
+frontend/          # every skill in core/frontend/ (and agents/<agent>/frontend/), at any depth
 ```
 
 `default.txt` is used when no profile is chosen. Keep profiles small: every linked skill costs context in every session.
@@ -29,8 +29,12 @@ frontend-design
   extra-skill            # on for every agent
   +cc-review claude      # on for Claude Code only (+ is optional)
   -kit-canary codex      # off for Codex, even though the profile has it
+  frontend/react/        # a whole group on (nak enable frontend/react/)
+  -frontend/ codex       # a whole group off for Codex
   ```
-- A name that isn't a skill is an error and stops `nak plan`. A deprecated name is a warning and isn't linked. An agent-only skill (`agents/<agent>/`) is linked only into its own agent, whichever list names it.
+
+  `nak enable <group>/` drops the lines about that group's skills (for the same agents) and writes one line for the group, so a later `nak enable` / `nak disable` of a single skill still wins over it.
+- A name that isn't a skill, or a `group/` that isn't a category folder, is an error and stops `nak plan` (a group whose skills are all deprecated is fine and adds nothing). A deprecated name is a warning and isn't linked. An agent-only skill (`agents/<agent>/`) is linked only into its own agent, whichever list names it.
 - `nak` reads only `.txt` and `.toml` files, so this README is ignored.
 
 ## Profiles that hold a whole session setup
@@ -39,7 +43,7 @@ frontend-design
 
 ```toml
 # profiles/review.toml
-skills = ["help", "fix-root-cause"]
+skills = ["help", "fix-root-cause", "frontend/"]
 tools  = ["read", "grep", "glob"]     # neutral names; nak run gives the session only these
 mcp    = ["github"]                   # MCP servers from mcp.yaml (phase 8)
 ```

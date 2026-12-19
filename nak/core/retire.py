@@ -6,7 +6,8 @@
     retire.restore_agent(st, "someagent")
 
 A retired skill moves from <where>/<skill>/ to deprecated/<where>/<skill>/ (core/,
-agents/<a>/ or vendor/<o>/) with a DEPRECATED.md beside its SKILL.md:
+agents/<a>/ or vendor/<o>/, category folders included) with a DEPRECATED.md beside its
+SKILL.md; category folders it leaves empty are removed:
 
     ---
     date: 2026-12-14
@@ -135,6 +136,20 @@ def _write_lines(f: Path, lines: list[str]):
 
 # ---------------------------------------------------------------- skills
 
+def _prune(folder: Path, levels: int):
+    """Remove up to `levels` empty category folders above a skill folder that just moved."""
+    d = folder.parent
+    for _ in range(levels):
+        if not d.is_dir() or any(d.iterdir()):
+            return
+        d.rmdir()
+        d = d.parent
+
+
+def _levels(group: str | None) -> int:
+    return len(group.split("/")) if group else 0
+
+
 def deprecate(st: State, name: str, reason: str, replaced_by: str | None = None, today: date | None = None) -> dict:
     from nak.core import plan as planmod
     if name in st.deprecated:
@@ -180,6 +195,7 @@ def deprecate(st: State, name: str, reason: str, replaced_by: str | None = None,
         touched = {**touched, **tomls}
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(skill.path), str(dest))
+        _prune(skill.path, _levels(skill.group))
         meta = {"date": (today or date.today()).isoformat(), "reason": reason.strip(), "replaced_by": replaced_by,
                 "from": rel.as_posix(), "profiles": sorted(touched)}
         body = f"# {name} is deprecated\n\n{reason.strip()}\n"
@@ -207,6 +223,7 @@ def restore(st: State, name: str) -> dict:
             raise RetireError("exists", f"{back.as_posix()} already exists; move it aside first")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(folder), str(dest))
+        _prune(folder, _levels(st.deprecated[name].group))
         (dest / DEPRECATED_MD).unlink(missing_ok=True)
         readded = []
         for p in info.get("profiles") or []:

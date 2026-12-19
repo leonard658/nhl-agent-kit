@@ -58,9 +58,29 @@ def check_name(st: State, name: str, kind: str = "skill") -> None:
         raise CoreError("name_taken", f"'{name}' is already used ({where}); skill and role names are unique across the repo")
 
 
-def new_skill(st: State, name: str, agent: str | None = None, description: str | None = None) -> dict:
-    """core/<name>/ (or agents/<agent>/<name>/, whose name needs the agent's prefix from
-    targets.toml) with a SKILL.md and a tests.yaml template."""
+def check_group(st: State, group: str | None, root: Path) -> str | None:
+    """A category path for a new skill ("frontend" or "frontend/react"), cleaned up; None for
+    none. Each part is named like a skill, isn't a skill's name, and isn't inside a skill folder."""
+    if group is None or not group.strip("/"):
+        return None
+    group = group.strip().strip("/")
+    d = root
+    for part in group.split("/"):
+        if not NAME.match(part):
+            raise CoreError("bad_group", f"'{group}' isn't a valid group: parts are lowercase letters, "
+                                         "digits and single hyphens, split by /")
+        if part in st.skills or part in st.deprecated:
+            raise CoreError("bad_group", f"'{part}' is a skill's name; pick another name for the group")
+        d = d / part
+        if (d / "SKILL.md").exists():
+            raise CoreError("bad_group", f"{d.relative_to(st.repo).as_posix()} is a skill; a skill can't hold others")
+    return group
+
+
+def new_skill(st: State, name: str, agent: str | None = None, description: str | None = None,
+              group: str | None = None) -> dict:
+    """core/[<group>/]<name>/ (or agents/<agent>/[<group>/]<name>/, whose name needs the
+    agent's prefix from targets.toml) with a SKILL.md and a tests.yaml template."""
     from nak.core import plan as planmod
     from nak.core import state as statemod
     check_name(st, name)
@@ -70,9 +90,11 @@ def new_skill(st: State, name: str, agent: str | None = None, description: str |
         prefix = st.agents[agent].config.get("prefix")
         if prefix and not name.startswith(prefix):
             raise CoreError("bad_name", f"skills for {agent} only start with '{prefix}' (agents/README.md): try {prefix}{name}")
-        folder = st.repo / "agents" / agent / name
+        root = st.repo / "agents" / agent
     else:
-        folder = st.repo / "core" / name
+        root = st.repo / "core"
+    group = check_group(st, group, root)
+    folder = (root / group if group else root) / name
     desc = (description or "").strip() or f"TODO: what {name} does, then when to use it."
     if "\n" in desc:
         raise CoreError("bad_description", "the description is one line")

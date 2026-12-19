@@ -12,8 +12,15 @@ Skill sources:
     vendor/<owner>/<skill>/SKILL.md        every agent, or the `agents` list in skills.lock
     deprecated/{core,agents/<a>,vendor/<o>}/<skill>/   never active
 
+Under core/ and agents/<agent>/, skills can sit in category folders at any depth
+(core/frontend/react/<skill>/). A folder with a SKILL.md is a skill and nak looks no
+further inside it; a folder without one is a category. The path between the root and
+the skill is its group ("frontend/react"). Agents' skill folders stay flat: a skill is
+linked by its name, wherever it sits in the repo.
+
 Active set for an agent = the selected profile, then the lines of the local
 enabled file in order (later lines win), keeping only skills available to it.
+A line ending in "/" names a group: every live skill in it and in the groups below it.
 
 A profile is profiles/<name>.txt (one skill per line) or profiles/<name>.toml, which
 can also hold what a session gets besides skills (used by nak run):
@@ -72,6 +79,7 @@ class Skill:
     owner: str | None = None    # set for vendor/<owner>/ skills
     deprecated: bool = False
     only: tuple[str, ...] | None = None     # vendor skills: skills.lock `agents` scope
+    group: str | None = None    # category path under core/ or agents/<agent>/ ("frontend/react")
 
     def available_to(self, agent_id: str) -> bool:
         return (not self.deprecated and (self.agent is None or self.agent == agent_id)
@@ -233,31 +241,46 @@ def _closing_quote(s: str, q: str) -> int | None:
 # ---------------------------------------------------------------- finding skills
 
 def _skill_dirs(repo: Path, agent_ids: set[str], problems: list[Problem]):
-    """Yield (folder, source, agent, owner, deprecated) for every candidate skill folder."""
+    """Yield (folder, source, agent, owner, deprecated, group) for every candidate skill folder."""
     def children(d: Path):
         return sorted(c for c in d.iterdir() if c.is_dir() and not c.name.startswith(".")) if d.is_dir() else []
 
+    def walk(root: Path, source, agent, deprecated, group=()):
+        """Skill folders under root (those with a SKILL.md), through category folders."""
+        for c in children(root):
+            if (c / "SKILL.md").exists() or c.is_symlink() or _is_junction(c):
+                # a skill (or a link, never followed: find_skills reports it if it isn't one)
+                yield c, source, agent, None, deprecated, "/".join(group) or None
+                continue
+            sub = list(walk(c, source, agent, deprecated, group + (c.name,)))
+            yield from sub
+            if not sub:
+                yield c, source, agent, None, deprecated, "/".join(group) or None   # warned as no SKILL.md
+
     for prefix, deprecated in ((repo, False), (repo / "deprecated", True)):
-        for d in children(prefix / "core"):
-            yield d, "core", None, None, deprecated
+        yield from walk(prefix / "core", "core", None, deprecated)
         for a in children(prefix / "agents"):
             if not deprecated and a.name not in agent_ids:
                 problems.append(Problem("warning", "unknown_agent_folder",
                                         f"agents/{a.name}/ has no [{a.name}] in targets.toml; its skills are never linked", a))
-            for d in children(a):
-                yield d, "agents", a.name, None, deprecated
+            yield from walk(a, "agents", a.name, deprecated)
         for o in children(prefix / "vendor"):
             for d in children(o):
-                yield d, "vendor", None, o.name, deprecated
+                yield d, "vendor", None, o.name, deprecated, None
+
+
+def _is_junction(p: Path) -> bool:
+    import os
+    return bool(getattr(os.path, "isjunction", lambda _: False)(p))
 
 
 def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tuple[dict[str, Skill], dict[str, Skill]]:
     found: dict[str, list[Skill]] = {}
-    for d, source, agent, owner, deprecated in _skill_dirs(repo, agent_ids, problems):
+    for d, source, agent, owner, deprecated, group in _skill_dirs(repo, agent_ids, problems):
         rel = d.relative_to(repo).as_posix()
         md = d / "SKILL.md"
         if not md.is_file():
-            problems.append(Problem("warning", "no_skill_md", f"{rel}/ has no SKILL.md; ignored", d))
+            problems.append(Problem("warning", "no_skill_md", f"{rel}/ has no SKILL.md and no skills inside; ignored", d))
             continue
         fm = parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
         if fm is None:
@@ -272,7 +295,7 @@ def find_skills(repo: Path, agent_ids: set[str], problems: list[Problem]) -> tup
             problems.append(Problem("error", "name_mismatch",
                                     f"{rel}/SKILL.md says name '{name}' but the folder is '{d.name}'", md))
             continue
-        found.setdefault(name, []).append(Skill(name, desc, d, source, agent, owner, deprecated))
+        found.setdefault(name, []).append(Skill(name, desc, d, source, agent, owner, deprecated, group=group))
 
     scopes = _lock_scopes(repo, agent_ids, problems)
     from nak.core import bundled
@@ -341,6 +364,42 @@ def selected_profile() -> str:
     return PROFILE_DEFAULT
 
 
+def is_group_ref(ref: str) -> bool:
+    """"frontend/" (or "frontend/react/") names a group; anything else is a skill name."""
+    return ref.endswith("/") and ref.strip("/") != ""
+
+
+def groups(skills) -> set[str]:
+    """Every group the skills sit in, with the groups above it ("a/b" gives "a" and "a/b")."""
+    out = set()
+    for s in (skills.values() if isinstance(skills, dict) else skills):
+        if s.group:
+            parts = s.group.split("/")
+            out.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
+    return out
+
+
+def in_group(skill: Skill, group: str) -> bool:
+    """True if the skill sits in this group or one below it."""
+    group = group.strip("/")
+    return bool(skill.group) and (skill.group == group or skill.group.startswith(group + "/"))
+
+
+def expand(ref: str, skills: dict[str, Skill]) -> list[str]:
+    """The skills (by name) a group reference covers."""
+    return sorted(n for n, s in skills.items() if in_group(s, ref))
+
+
+def _check_ref(ref, where, skills, deprecated, problems) -> list[str] | None:
+    """Skill names a profile or enabled line names; None (with a problem) if it names nothing known."""
+    if is_group_ref(ref):
+        if ref.strip("/") in groups(skills) | groups(deprecated):
+            return expand(ref, skills)
+        problems.append(Problem("error", "unknown_group", f"{where}: no group named '{ref}'"))
+        return None
+    return [ref] if _check_name(ref, where, skills, deprecated, problems) else None
+
+
 def _check_name(name, where, skills, deprecated, problems) -> bool:
     if name in skills:
         return True
@@ -357,9 +416,9 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
     wanted = {a: set() for a in agents}
 
     for where, line in profile_skills(repo, profile, problems):
-        if _check_name(line, where, skills, deprecated, problems):
+        for name in _check_ref(line, where, skills, deprecated, problems) or []:
             for a in agents:
-                wanted[a].add(line)
+                wanted[a].add(name)
 
     ef = config_dir() / "enabled"
     if enabled is None and ef.is_file():
@@ -370,9 +429,9 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
             parts = line.split()
             off = parts[0].startswith("-")
             name = parts[0].lstrip("+-")
-            if len(parts) > 2 or not name:
+            if len(parts) > 2 or not name.strip("/"):
                 problems.append(Problem("error", "bad_enabled_line",
-                                        f"{where}: expected '[+|-]<skill> [<agent>]'", ef))
+                                        f"{where}: expected '[+|-]<skill or group/> [<agent>]'", ef))
                 continue
             targets = list(agents)
             if len(parts) == 2:
@@ -380,6 +439,11 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
                     problems.append(Problem("error", "unknown_agent", f"{where}: no agent '{parts[1]}' in targets.toml", ef))
                     continue
                 targets = [parts[1]]
+            if is_group_ref(name):
+                for n in _check_ref(name, where, skills, deprecated, problems) or []:
+                    for a in targets:
+                        (wanted[a].discard if off else wanted[a].add)(n)
+                continue
             if not off and not _check_name(name, where, skills, deprecated, problems):
                 continue
             if not off and len(parts) == 2 and not skills[name].available_to(parts[1]):
@@ -443,7 +507,7 @@ def profile_skills(repo: Path, name: str, problems: list[Problem]) -> list[tuple
     for n, line in _read_list(f):
         where = f"profiles/{f.name}:{n}"
         if len(line.split()) != 1:
-            problems.append(Problem("error", "bad_profile_line", f"{where}: one skill name per line", f))
+            problems.append(Problem("error", "bad_profile_line", f"{where}: one skill name (or group/) per line", f))
         else:
             out.append((where, line))
     return out

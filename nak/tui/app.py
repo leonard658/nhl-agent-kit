@@ -146,6 +146,7 @@ class NewScreen(ModalScreen[dict | None]):
             yield Select([(label, k) for k, label in NEW_KINDS], value=self._kind, allow_blank=False, id="new-kind")
             yield Input(placeholder="name (lowercase-with-hyphens)", id="new-name")
             yield Input(placeholder="skill: description / hook: what it enforces / MCP: comment", id="new-about")
+            yield Input(placeholder="skill: group folder, optional (frontend or frontend/react)", id="new-group")
             yield Label("hook event")
             yield Select([(e, e) for e in EVENTS], value=EVENTS[0], allow_blank=False, id="new-event")
             yield Input(placeholder="MCP server: https://... URL, or the command with its arguments", id="new-server")
@@ -160,6 +161,7 @@ class NewScreen(ModalScreen[dict | None]):
         def get(q):
             return self.query_one(q).value
         return {"kind": get("#new-kind"), "name": get("#new-name").strip(), "about": get("#new-about").strip(),
+                "group": get("#new-group").strip(),
                 "event": get("#new-event"), "server": get("#new-server").strip(), "agent": get("#new-agent")}
 
     @on(Button.Pressed, "#new-scaffold")
@@ -352,6 +354,7 @@ class NakApp(App):
         t.clear(columns=True)
         st = self.state
         t.add_column("skill", key="skill")
+        t.add_column("group", key="group")
         t.add_column("all", key=ALL)
         for a in st.agents:
             t.add_column(a, key=a)
@@ -360,7 +363,7 @@ class NakApp(App):
         then = {a: {s.name for s in self.pending_state.active[a]} for a in st.agents} if self.preview else now
         for name in sorted(st.skills):
             s = st.skills[name]
-            if self.filter and self.filter.lower() not in (name + " " + s.description).lower():
+            if self.filter and self.filter.lower() not in f"{name} {s.group or ''} {s.description}".lower():
                 continue
             cells = []
             for a in st.agents:
@@ -369,7 +372,7 @@ class NakApp(App):
                     continue
                 cur, new = name in now[a], name in then[a]
                 cells.append(("on" if new else "off") + (" *" if cur != new else ""))
-            t.add_row(name, "", *cells, s.description[:60], key=name)
+            t.add_row(name, s.group or "", "", *cells, s.description[:60], key=name)
         if t.row_count:
             t.cursor_coordinate = (min(row.row, t.row_count - 1), row.column)
 
@@ -604,7 +607,7 @@ class NakApp(App):
             return
         try:
             if v["kind"] == "skill":
-                d = ops.new_skill(v["name"], description=v["about"] or None)
+                d = ops.new_skill(v["name"], description=v["about"] or None, group=v.get("group") or None)
                 msg = f"Created {d['path']}/ (SKILL.md, tests.yaml). Fill them in, then nak test {d['name']}."
             elif v["kind"] == "hook":
                 d = ops.new_hook(v["name"], v["event"], about=v["about"] or None)

@@ -4,7 +4,7 @@ My own skills that work in **every** agent. This is the main library.
 
 ## What goes here
 
-One folder per skill, each with a `SKILL.md` (Agent Skills standard: YAML frontmatter with `name` and `description`, then instructions). Optional extras inside the skill folder:
+One folder per skill, each with a `SKILL.md` (Agent Skills standard: YAML frontmatter with `name` and `description`, then instructions), either at the top or inside category folders (see below). Optional extras inside the skill folder:
 
 ```
 core/<skill>/
@@ -27,6 +27,30 @@ nak's own working skills (`nak-author` for writing new skills, hooks and MCP ser
 
 Start a new skill with `nak new skill <name> --description "…"`: it checks the name is free and writes `SKILL.md` plus a `tests.yaml` template here.
 
+## Category folders
+
+Skills can be sorted into category folders, nested as deep as you like:
+
+```
+core/
+├── help/                  # framework skills stay at the top
+├── kit/
+├── frontend/              # a category: no SKILL.md, only skills or more categories
+│   ├── frontend-design/SKILL.md
+│   └── react/
+│       └── react-hooks/SKILL.md
+└── backend/
+    └── api-design/SKILL.md
+```
+
+- A folder with a `SKILL.md` is a skill, and nak looks no further inside it (its `scripts/` and `references/` are never categories). A folder without one is a category.
+- The path from `core/` to the skill is its **group**: `frontend` for `frontend-design`, `frontend/react` for `react-hooks`. `nak list`, `nak list --library` (`name [group]: …`), `nak show` and the TUI's Skills tab show it; `--group frontend` narrows `nak list` to a group and the groups below it.
+- Categories exist only in the repo. Agents' skill folders stay flat: `react-hooks` is linked as `~/.claude/skills/react-hooks`. That's why skill names stay unique across the whole repo, whatever folder they're in.
+- A profile or `nak enable` can name a whole group with a trailing slash: `frontend/` means every skill in `frontend/` and below, including ones added later (`profiles/README.md`).
+- Name categories like skills (lowercase, hyphens), and never the same as a skill. A category with no skill anywhere inside is warned about and ignored.
+- `nak new skill <name> --group frontend/react` and `nak fork <skill> --group frontend` put a skill straight into one. To move a skill between categories, move its folder (`git mv`); its name, profiles and links don't change.
+- `nak deprecate` keeps the path (`deprecated/core/frontend/react/react-hooks/`) and removes category folders it leaves empty; `nak restore` puts it back where it was.
+
 ## Conventions
 
 - **Agent-neutral.** No agent-specific tool names, syntax or features. If a skill only works in one agent, it belongs in `agents/<agent>/`.
@@ -37,7 +61,7 @@ Start a new skill with `nak new skill <name> --description "…"`: it checks the
 
 ## How nak uses it
 
-`nak` links each skill folder that contains a `SKILL.md` into every agent's skills folder, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
+`nak` links each skill folder that contains a `SKILL.md`, at the top or in a category, into every agent's skills folder by its name, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
 
 ## Don't
 

@@ -45,17 +45,24 @@ def find_skill(st: State, name: str):
     return st.skills.get(name) or st.deprecated.get(name) or bundled.bundled_skills().get(name)
 
 
-def list_skills(which: str | None = None) -> dict:
+def list_skills(which: str | None = None, group: str | None = None) -> dict:
     """which: None (live + deprecated), "enabled", "library" or "deprecated". The library
-    also lists the skills nak ships (source "nak"), which are never linked, so help finds them."""
+    also lists the skills nak ships (source "nak"), which are never linked, so help finds them.
+    group: only skills in that group or the groups below it ("frontend" or "frontend/")."""
     from nak.core import bundled
     st = load()
     rows = []
-    if which == "library":                          # what help reads; nak list leaves them out
+    if group is not None:
+        if group.strip("/") not in statemod.groups(st.skills) | statemod.groups(st.deprecated):
+            known = ", ".join(sorted(statemod.groups(st.skills))) or "none"
+            raise CoreError("unknown_group", f"no group named '{group}' (groups: {known})")
+    if which == "library" and group is None:        # what help reads; nak list leaves them out
         for s in bundled.bundled_skills().values():
             rows.append({"name": s.name, "status": "library", "source": "nak", "agent": None, "owner": None,
-                         "active_for": [], "description": s.description, "path": _rel(st, s.path)})
+                         "group": None, "active_for": [], "description": s.description, "path": _rel(st, s.path)})
     for s in list(st.skills.values()) + list(st.deprecated.values()):
+        if group is not None and not statemod.in_group(s, group):
+            continue
         active_for = [a for a, skills in st.active.items() if s in skills]
         status = "deprecated" if s.deprecated else ("active" if active_for else "library")
         if which == "enabled" and status != "active":
@@ -67,7 +74,7 @@ def list_skills(which: str | None = None) -> dict:
         if which is None and status == "deprecated":
             continue                                    # hidden unless asked for
         row = {"name": s.name, "status": status, "source": s.source, "agent": s.scope,
-               "owner": s.owner, "active_for": active_for, "description": s.description,
+               "owner": s.owner, "group": s.group, "active_for": active_for, "description": s.description,
                "path": s.path.relative_to(st.repo).as_posix()}
         if s.deprecated:
             from nak.core import retire
@@ -85,7 +92,8 @@ def show(name: str) -> dict:
     s = find_skill(st, name)
     if s is None:
         raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
-    return {"name": s.name, "deprecated": s.deprecated, "source": s.source, "path": _rel(st, s.path),
+    return {"name": s.name, "deprecated": s.deprecated, "source": s.source, "group": getattr(s, "group", None),
+            "path": _rel(st, s.path),
             "dir": str(s.path),                 # where the skill's scripts/ and references/ are
             "text": (s.path / "SKILL.md").read_text(encoding="utf-8")}
 
@@ -155,10 +163,12 @@ def _active(st: State, name: str, agents) -> dict[str, bool]:
 def _toggle(text: str, name: str, on: bool, agent: str | None) -> tuple[str, dict]:
     """The enabled file's text after turning a skill on or off (all agents, or one).
     Pure: reads the repo, writes nothing. Changes only the lines about this skill: drops
-    them, and adds one line only if that's still needed."""
+    them, and adds one line only if that's still needed. A name ending in "/" is a group."""
     st = load(enabled=text)
     if agent is not None and agent not in st.agents:
         raise CoreError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(st.agents)})")
+    if statemod.is_group_ref(name):
+        return _toggle_group(text, st, name, on, agent)
     if name not in st.skills:
         if name in st.deprecated:
             if on:
@@ -197,6 +207,50 @@ def _toggle(text: str, name: str, on: bool, agent: str | None) -> tuple[str, dic
     before, after = _active(st, name, targets), _active(load(enabled=new), name, targets)
     return new, {"skill": name, "on": on, "agent": agent, "changed": before != after,
                  "active": after, "line_added": added, "lines_removed": removed}
+
+
+def _toggle_group(text: str, st: State, ref: str, on: bool, agent: str | None) -> tuple[str, dict]:
+    """_toggle for a group ("frontend/"): one line for the group; lines about the group or
+    its skills (for the same agents) are dropped first, so the group line decides."""
+    ref = ref.strip("/") + "/"
+    if ref.strip("/") not in statemod.groups(st.skills) | statemod.groups(st.deprecated):
+        known = ", ".join(g + "/" for g in sorted(statemod.groups(st.skills))) or "none"
+        raise CoreError("unknown_group", f"no group named '{ref}' (groups: {known})")
+    members = statemod.expand(ref, st.skills)
+    targets = [a for a in ([agent] if agent else st.agents)]
+    pairs = [(n, a) for n in members for a in targets if st.skills[n].available_to(a)]
+    if on and not pairs:
+        raise CoreError("empty_group", f"'{ref}' has no live skill that can be linked"
+                                       + (f" into {agent}" if agent else ""))
+
+    def states(s: State) -> dict[str, dict[str, bool]]:
+        out = {}
+        for n, a in pairs:
+            out.setdefault(n, {})[a] = n in [x.name for x in s.active[a]]
+        return out
+
+    def ours(line):
+        parsed = _parse_line(line)
+        if parsed is None or (agent is not None and parsed[1] != agent):
+            return False
+        return parsed[0].strip("/") + "/" == ref if parsed[0].endswith("/") else parsed[0] in members
+
+    lines = text.splitlines()
+    kept = [l for l in lines if not ours(l)]
+    removed = len(lines) - len(kept)
+    join = lambda ls: "".join(l + "\n" for l in ls)
+    satisfied = lambda t: all(v == on for per in states(load(enabled=t)).values() for v in per.values())
+    new = join(kept) if removed else text
+    added = None
+    if not satisfied(new):
+        added = ("" if on else "-") + ref + (f" {agent}" if agent else "")
+        new = join(kept + [added])
+        if not satisfied(new):
+            raise CoreError("not_applied", f"couldn't turn '{ref}' {'on' if on else 'off'}; "
+                                           f"check {_enabled_file()} for conflicting lines")
+    before, after = states(st), states(load(enabled=new))
+    return new, {"skill": ref, "group": True, "skills": members, "on": on, "agent": agent,
+                 "changed": before != after, "active": after, "line_added": added, "lines_removed": removed}
 
 
 def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
@@ -383,7 +437,9 @@ def fingerprint() -> str:
         except OSError:
             h.update(f"{p}|-\n".encode())
 
-    def walk(d: Path, depth: int):
+    def walk(d: Path, depth: int, skills: bool = False):
+        """depth levels below d. skills: d holds skill folders, maybe in category folders
+        at any depth; each skill folder gets 2 levels (SKILL.md, scripts/x)."""
         add(d)
         if depth and d.is_dir() and not d.is_symlink() and not os.path.isjunction(d):
             try:
@@ -392,12 +448,21 @@ def fingerprint() -> str:
                 return
             for c in kids:
                 if not c.name.startswith(".") or c.name == ".nak-copy":
-                    walk(c, depth - 1)
+                    if skills and c.is_dir() and not (c / "SKILL.md").exists():
+                        walk(c, 32, True)       # a category folder
+                    else:
+                        walk(c, 2 if skills else depth - 1)
 
     add(repo / "targets.toml")
     walk(repo / "profiles", 1)
-    for top in ("core", "agents", "vendor", "deprecated"):
-        walk(repo / top, 4)                 # deprecated/agents/<a>/<skill>/SKILL.md
+    walk(repo / "vendor", 4)                # vendor/<o>/<skill>/scripts/x
+    for base in (repo, repo / "deprecated"):
+        walk(base / "core", 32, True)
+        add(base / "agents")
+        if (base / "agents").is_dir():
+            for a in sorted((base / "agents").iterdir()):
+                walk(a, 32, True)
+    walk(repo / "deprecated" / "vendor", 4)
     walk(statemod.config_dir(), 1)
     walk(planmod.journal_dir(), 1)
     try:
@@ -535,9 +600,9 @@ def patch_check(name: str, remove: bool = False):
     return vendor.prepare_patch(load(), name, remove)
 
 
-def fork_check(name: str) -> dict:
+def fork_check(name: str, group: str | None = None) -> dict:
     from nak.core import vendor
-    return vendor.fork_check(load(), name)
+    return vendor.fork_check(load(), name, group)
 
 
 def fork(check: dict) -> dict:
@@ -548,10 +613,12 @@ def fork(check: dict) -> dict:
 
 # ---------------------------------------------------------------- nak new (scaffolds)
 
-def new_skill(name: str, agent: str | None = None, description: str | None = None) -> dict:
-    """core/<name>/ (or agents/<agent>/<name>/) with SKILL.md + tests.yaml; commits nothing."""
+def new_skill(name: str, agent: str | None = None, description: str | None = None,
+              group: str | None = None) -> dict:
+    """core/[<group>/]<name>/ (or agents/<agent>/[<group>/]<name>/) with SKILL.md + tests.yaml;
+    commits nothing."""
     from nak.core import author
-    return author.new_skill(load(), name, agent, description)
+    return author.new_skill(load(), name, agent, description, group)
 
 
 def new_hook(name: str, event: str, lang: str = "py", match: dict | None = None, agents: list[str] | None = None,
