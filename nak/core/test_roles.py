@@ -119,3 +119,33 @@ def test_readme_is_not_a_role(fake_repo, nak):
     (fake_repo / "roles" / "README.md").write_text("# roles\nnot a role\n")
     code, out, err = nak("plan", "--json")
     assert code == 0 and json.loads(out)["data"]["files"] == []
+
+
+def test_ops_roles_rows(fake_repo, fake_home, nak):
+    """ops.roles(): per agent, the file, its tools, whether they're enforced, applied or not."""
+    from nak.core import ops
+    role(fake_repo)
+    [r] = ops.roles()["roles"]
+    assert (r["name"], r["tools"], r["model"], r["path"]) == ("kit-reader", ["read", "grep", "glob"], "fast",
+                                                             "roles/kit-reader.md")
+    per = {p["agent"]: p for p in r["per_agent"]}
+    assert set(per) == {"claude", "codex", "antigravity"}
+    assert {p["status"] for p in per.values()} == {"pending"}
+    assert per["claude"]["enforced"] and per["antigravity"]["enforced"]
+    assert not per["codex"]["enforced"]                                # Codex can't limit a role's tools
+    assert any("can't limit" in n for n in per["codex"]["notes"])
+    assert per["claude"]["tools"] and per["claude"]["file"].endswith("kit-reader.md")
+    assert nak("apply", "--yes")[0] == 0
+    assert {p["status"] for p in ops.roles()["roles"][0]["per_agent"]} == {"applied"}
+    f = fake_home / ".claude" / "agents" / "kit-reader.md"
+    f.write_text(f.read_text() + "edited\n")
+    per = {p["agent"]: p for p in ops.roles()["roles"][0]["per_agent"]}
+    assert per["claude"]["status"] == "changed"
+
+
+def test_ops_roles_agents_limit(fake_repo):
+    from nak.core import ops
+    role(fake_repo, extra="agents: [claude]\n")
+    [r] = ops.roles()["roles"]
+    assert [p["agent"] for p in r["per_agent"]] == ["claude"]
+    assert not r["per_agent"][0]["enforced"]                           # no tools: key, nothing to enforce

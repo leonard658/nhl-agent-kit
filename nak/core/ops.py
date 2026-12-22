@@ -830,6 +830,77 @@ def builtins() -> dict:
             "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
 
 
+# ---------------------------------------------------------------- roles / plugins (read-only views)
+
+def roles() -> dict:
+    """Each role in roles/ and, per agent it goes to, the file nak writes, the tools that
+    file gets, whether the agent enforces them, and whether that file is applied yet."""
+    from nak.core import roles as rolesmod
+    st = load()
+    problems = []
+    out = []
+    for r in rolesmod.load_roles(st, problems):
+        per = []
+        for a, agent in st.agents.items():
+            if r.agents is not None and a not in r.agents:
+                continue
+            folder, fmt = agent.paths.get("agents"), agent.config.get("agent_format")
+            if folder is None or fmt not in ("md", "toml"):
+                per.append({"agent": a, "file": None, "tools": [], "enforced": False, "notes": ["no roles for this agent"],
+                            "status": "unsupported", "text": ""})
+                continue
+            fname, text, notes = rolesmod.render(r, a, agent.config)
+            f = folder / fname
+            try:
+                now = f.read_text(encoding="utf-8") if f.is_file() else None
+            except OSError:
+                now = None
+            status = "applied" if now == text else "pending" if now is None else "changed"
+            enforced = r.tools is not None and agent.config.get("tool_limits") != "none"
+            per.append({"agent": a, "file": str(f), "tools": rolesmod._mapped_tools(agent.config, r.tools),
+                        "enforced": enforced, "notes": notes, "status": status, "text": text})
+        out.append({"name": r.name, "description": r.description, "tools": r.tools, "model": r.model,
+                    "skills": r.skills, "agents": r.agents, "path": _rel(st, r.path),
+                    "source": r.path.read_text(encoding="utf-8"), "per_agent": per})
+    return {"roles": out, "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
+
+
+def plugins() -> dict:
+    """plugins.toml per agent: each marketplace and plugin, installed / pending / unknown
+    (can't read what's installed) / blocked (its CLI can't be kept out of the real home),
+    plus plugins installed but not declared (extra; nak never removes those)."""
+    from nak.core import commands, plugins as pluginsmod
+    st = load()
+    problems: list = []
+    out = {"cmd_wants": []}
+    pluginsmod.plugin_wants(st, problems, out)
+    rows, seen, cache = [], {}, {}
+    for w in out["cmd_wants"]:
+        key = (w.agent, w.kind)
+        if key not in cache:
+            cache[key] = pluginsmod.present(w.agent, w.kind)
+        now = cache[key]
+        if not commands.redirected(w.env):
+            status = "blocked"
+        elif now is None:
+            status = "unknown"
+        else:
+            status = "installed" if w.name in now else "pending"
+        seen.setdefault(key, set()).add(w.name)
+        rows.append({"agent": w.agent, "kind": w.kind, "name": w.name, "status": status,
+                     "add": [" ".join(c) for c in w.add], "remove": [" ".join(c) for c in w.remove]})
+    for a, agent in st.agents.items():
+        if agent.config.get("plugins") not in pluginsmod.KINDS:
+            continue
+        key = (a, "plugin")
+        if key not in cache:
+            cache[key] = pluginsmod.present(a, "plugin")
+        for n in sorted((cache[key] or set()) - seen.get(key, set())):
+            rows.append({"agent": a, "kind": "plugin", "name": n, "status": "extra", "add": [], "remove": []})
+    rows.sort(key=lambda r: (r["agent"], r["kind"] != "marketplace", r["name"]))
+    return {"plugins": rows, "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
+
+
 # ---------------------------------------------------------------- run
 
 CUSTOM = "custom"

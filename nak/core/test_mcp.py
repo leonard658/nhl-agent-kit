@@ -263,3 +263,28 @@ def test_bad_plugins_toml(fake_repo, cli, nak, text, msg):
     (fake_repo / "plugins.toml").write_text(text)
     code, out, err = nak("plan")
     assert code == 1 and msg in err
+
+
+def test_ops_plugins_rows(fake_repo, fake_home):
+    """ops.plugins(): declared marketplaces and plugins with what each agent has now."""
+    from nak.core import ops
+    (fake_repo / "plugins.toml").write_text(PLUGINS)
+    rows = {(r["agent"], r["kind"], r["name"]): r for r in ops.plugins()["plugins"]}
+    assert rows[("claude", "marketplace", "kit-market")]["status"] == "pending"
+    assert rows[("claude", "plugin", "kit-plugin@kit-market")]["status"] == "pending"
+    assert rows[("claude", "plugin", "kit-plugin@kit-market")]["add"] == ["claude plugin install kit-plugin@kit-market"]
+    assert rows[("antigravity", "plugin", "kit-plugin")]["status"] == "blocked"   # agy can't be redirected
+    d = fake_home / ".claude"
+    (d / "plugins").mkdir(parents=True)
+    (d / "plugins" / "known_marketplaces.json").write_text('{"kit-market": {}}')
+    (d / "settings.json").write_text('{"enabledPlugins": {"kit-plugin@kit-market": true, "other@x": true, "off@x": false}}')
+    rows = {(r["agent"], r["kind"], r["name"]): r["status"] for r in ops.plugins()["plugins"]}
+    assert rows[("claude", "marketplace", "kit-market")] == "installed"
+    assert rows[("claude", "plugin", "kit-plugin@kit-market")] == "installed"
+    assert rows[("claude", "plugin", "other@x")] == "extra"
+    assert ("claude", "plugin", "off@x") not in rows
+
+
+def test_ops_plugins_without_plugins_toml(fake_repo):
+    from nak.core import ops
+    assert ops.plugins()["plugins"] == []
