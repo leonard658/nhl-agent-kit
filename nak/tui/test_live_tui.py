@@ -94,3 +94,66 @@ def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
         assert MARKER in ev.reply, detail
     else:
         assert not ev.triggered and MARKER not in ev.reply, detail
+
+
+# ---------------------------------------------------------------- Plugins tab (real claude plugin CLI)
+
+@pytest.mark.live
+def test_tui_plugins_tab_installs_through_claude(tmp_path, real_env, monkeypatch):
+    """The Plugins tab shows a declared Claude plugin pending, `a` installs it through the real
+    `claude plugin` CLI (into a scratch CLAUDE_CONFIG_DIR), the tab shows it installed and a
+    Claude session lists its skill; History's `u` uninstalls it and the session no longer does."""
+    from nak.test_live_mcp_plugins import claude_home, market, plugins_toml, run_claude, scratch_repo
+    env = liveproof.agent_env(real_env, tmp_path, REPO)
+    require_signed_in("claude", env)
+    home, project = claude_home(tmp_path), tmp_path / "project"
+    project.mkdir()
+    repo = scratch_repo(tmp_path, False, plugins_toml("claude", market(tmp_path)))
+    monkeypatch.setenv("NAK_HOME", str(home))
+    monkeypatch.setenv("NAK_REPO", str(repo))
+    monkeypatch.setenv("PATH", env["PATH"])
+    monkeypatch.setattr(statusmod, "all_status", lambda agents: {
+        a: statusmod.AgentStatus(a, ag.name, ag.cli, True, None, "not checked in this test")
+        for a, ag in agents.items()})
+    session_env = {**env, "CLAUDE_CONFIG_DIR": str(home / ".claude")}
+
+    def skills():
+        for e in liveproof.events(run_claude("say ok", project, session_env)):
+            if e.get("type") == "system" and e.get("subtype") == "init":
+                return e.get("skills") or []
+        return []
+
+    def claude_rows(app):
+        t = app.query_one("#plugins-table", DataTable)
+        return {(str(r[1]), str(r[2])): str(r[3]) for r in (t.get_row_at(i) for i in range(t.row_count))
+                if str(r[0]) == "claude"}
+
+    async def go():
+        app = NakApp(poll=None)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.pause()
+            app.query_one("TabbedContent").active = "plugins"
+            await pilot.pause()
+            before = claude_rows(app)
+            await pilot.press("a")
+            await pilot.pause()
+            after = claude_rows(app)
+            listed = skills()
+            app.query_one("TabbedContent").active = "history"
+            await pilot.pause()
+            await pilot.press("u")
+            await pilot.pause()
+            undone = claude_rows(app)
+            return before, after, listed, undone, str(app.query_one("#status", Static).render())
+
+    try:
+        assert "kit-plugin:kit-plugin-probe" not in skills()
+        before, after, listed, undone, said = asyncio.run(go())
+        assert before == {("marketplace", "kit-market"): "pending", ("plugin", "kit-plugin@kit-market"): "pending"}
+        assert after == {("marketplace", "kit-market"): "installed", ("plugin", "kit-plugin@kit-market"): "installed"}
+        assert "kit-plugin:kit-plugin-probe" in listed
+        assert said.startswith("Undid"), said
+        assert undone == before
+        assert "kit-plugin:kit-plugin-probe" not in skills()
+    finally:
+        shutil.rmtree(home, ignore_errors=True)

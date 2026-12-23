@@ -163,6 +163,15 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 
 **End:** one full live run, the proof page, then the real-home check after Nicky approves its plan.
 
+**TUI: the remaining tabs (2026-12-23).** Roles, Plugins, Built-ins, Updates and Deprecated, as thin views over `core.ops` (still plain: stock widgets, default theme).
+1. [x] `ops.roles()` (per agent: the file nak writes, its tools, enforced or not, applied / pending / changed) and `ops.plugins()` (installed / pending / unknown / blocked, plus `extra`: installed but not declared). Fast tests in `nak/core/test_roles.py` and `test_mcp.py`.
+2. [x] The audit, test and update-candidate text moved from `cli.py` to `nak/core/report.py`, so the CLI and the TUI show the same report.
+3. [x] Tabs. Roles (`enter`: the role and each agent's file), Plugins (`enter`: the install and uninstall commands), Built-ins (read-only), Updates (`nak outdated` in a worker; `enter` checks diff, audit and optionally tests (`t`), then takes after a confirm, with a second confirm if the tests failed; `d` deprecates a skill gone upstream), Deprecated (`u` restores; `d` on Skills deprecates). No delete anywhere.
+4. [x] Fix: worker results and the status line target the main screen even while a dialog is open (`app.main`, `app.from_worker`), are dropped if the app has closed, and the 2 s poll waits while a dialog is open. Before the fix, a sign-in check that finished behind a dialog crashed the app.
+   - Fast tests: `nak/tui/test_tui_tabs.py`, 12 Pilot tests (local upstream for Updates: take, cancel, blocked, failing tests, refused take, not behind). Planted bugs: 23/23 (22 on the first run; the miss, a temp copy kept after a refused take, now has its own test).
+   - Live: `test_tui_plugins_tab_installs_through_claude`. The tab shows a fixture plugin pending, `a` installs it through the real `claude plugin` CLI into a scratch config, a Claude session lists `kit-plugin:kit-plugin-probe`, and History's `u` uninstalls it.
+   - Not built yet: restart badges, Skills test results and fuzzy search, MCP sign-in status, profile compare, git log in History, token estimates in Context.
+
 ## Later: library content (after the framework)
 
 - 5–10 always-on core skills, a few library skills (`core/help` and `core/kit` are framework, built in phases 2 and 3)

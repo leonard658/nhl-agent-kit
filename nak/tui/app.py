@@ -1,4 +1,5 @@
-"""The nak TUI: Agents, Skills, Hooks, MCP, Profiles, History, Context and Launch tabs on nak.core.ops.
+"""The nak TUI: Agents, Skills, Roles, Hooks, MCP, Plugins, Built-ins, Profiles, Updates,
+Deprecated, History, Context and Launch tabs on nak.core.ops.
 
 First iteration, kept plain on purpose (stock widgets, default theme). Everything it
 changes goes through ops: skill toggles become pending changes (ops.preview) that `a`
@@ -6,7 +7,9 @@ applies (ops.apply_changes) and `esc` discards; the plan panel at the bottom alw
 what `a` would do. It refreshes when ops.fingerprint() changes. Hook and MCP toggles edit
 hooks.yaml / mcp.yaml straight away (as `nak enable --hook`), then show in the plan.
 `n` scaffolds a new skill, hook or MCP server, or hands the terminal to an agent to
-write it (nak author); `p` / `P` / `f` patch and fork a downloaded skill.
+write it (nak author); `p` / `P` / `f` patch and fork a downloaded skill. Roles, Plugins and
+Built-ins are read-only views; Updates takes a new vendor version after its diff, audit and
+tests; Deprecated restores (`d` on Skills deprecates). Nothing here deletes a skill.
 """
 from __future__ import annotations
 
@@ -16,11 +19,12 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Select,
                              SelectionList, Static, TabbedContent, TabPane, TextArea)
 
-from nak.core import ops
+from nak.core import ops, report
 from nak.core.errors import CoreError
 from nak.core.ops import Change
 
@@ -181,7 +185,7 @@ class NewScreen(ModalScreen[dict | None]):
 class SkillsTable(DataTable):
     BINDINGS = [Binding("space", "app.toggle", "Toggle"), Binding("enter", "app.show_skill", "Show SKILL.md"),
                 Binding("p", "app.patch", "Patch (vendor)"), Binding("P", "app.patch_save", "Save patch"),
-                Binding("f", "app.fork", "Fork (vendor)")]
+                Binding("f", "app.fork", "Fork (vendor)"), Binding("d", "app.deprecate_skill", "Deprecate")]
 
 
 class EntriesTable(DataTable):
@@ -196,6 +200,24 @@ class ProfilesTable(DataTable):
 
 class HistoryTable(DataTable):
     BINDINGS = [Binding("u", "app.undo", "Undo last apply")]
+
+
+class RolesTable(DataTable):
+    BINDINGS = [Binding("enter", "app.show_role", "Show role and what each agent gets")]
+
+
+class PluginsTable(DataTable):
+    BINDINGS = [Binding("enter", "app.show_plugin", "Show commands")]
+
+
+class UpdatesTable(DataTable):
+    BINDINGS = [Binding("enter", "app.update_skill", "Check update (diff, audit, tests)"),
+                Binding("t", "app.toggle_update_tests", "Tests on / off"),
+                Binding("d", "app.deprecate_update", "Deprecate (gone upstream)")]
+
+
+class DeprecatedTable(DataTable):
+    BINDINGS = [Binding("u", "app.restore_skill", "Restore")]
 
 
 # ---------------------------------------------------------------- the app
@@ -232,6 +254,8 @@ class NakApp(App):
         self.mode = mode                       # link mode for applies, as nak apply --mode
         self.hand_over = self.suspend          # tests replace it (headless can't suspend)
         self.last_launch: dict | None = None
+        self.outdated_rows: list[dict] | None = None   # None: not checked yet (it fetches upstream)
+        self.update_tests = False              # run nak test on an update's new version (starts real agents)
 
     # ---- layout
 
@@ -243,12 +267,22 @@ class NakApp(App):
             with TabPane("Skills", id="skills"):
                 yield Input(placeholder="/ to search skills", id="filter")
                 yield SkillsTable(id="skills-table", cursor_type="cell")
+            with TabPane("Roles", id="roles"):
+                yield RolesTable(id="roles-table", cursor_type="row")
             with TabPane("Hooks", id="hooks"):
                 yield EntriesTable(id="hooks-table", cursor_type="row")
             with TabPane("MCP", id="mcp"):
                 yield EntriesTable(id="mcp-table", cursor_type="row")
+            with TabPane("Plugins", id="plugins"):
+                yield PluginsTable(id="plugins-table", cursor_type="row")
+            with TabPane("Built-ins", id="builtins"):
+                yield DataTable(id="builtins-table", cursor_type="row")
             with TabPane("Profiles", id="profiles"):
                 yield ProfilesTable(id="profiles-table", cursor_type="row")
+            with TabPane("Updates", id="updates"):
+                yield UpdatesTable(id="updates-table", cursor_type="row")
+            with TabPane("Deprecated", id="deprecated"):
+                yield DeprecatedTable(id="deprecated-table", cursor_type="row")
             with TabPane("History", id="history"):
                 yield HistoryTable(id="history-table", cursor_type="row")
             with TabPane("Context", id="context"):
@@ -273,6 +307,11 @@ class NakApp(App):
         self.query_one("#profiles-table", DataTable).add_columns("", "profile", "skills")
         self.query_one("#history-table", DataTable).add_columns("when", "status", "linked", "removed", "")
         self.query_one("#context-table", DataTable).add_columns("agent", "kind", "name", "from")
+        self.query_one("#roles-table", DataTable).add_columns("role", "agents", "tools", "model", "skills", "status")
+        self.query_one("#plugins-table", DataTable).add_columns("agent", "kind", "name", "status")
+        self.query_one("#builtins-table", DataTable).add_columns("agent", "skill", "setting", "status")
+        self.query_one("#updates-table", DataTable).add_columns("skill", "status", "pinned", "upstream", "detail")
+        self.query_one("#deprecated-table", DataTable).add_columns("skill", "date", "replaced by", "reason")
         self.reload()
         self.load_agents()
         if self.poll:
@@ -280,8 +319,23 @@ class NakApp(App):
 
     # ---- helpers
 
+    def main(self, selector: str, kind=None):
+        """A widget on the main screen, even while a modal (a confirm, a SKILL.md) is on top:
+        background workers report back whenever they finish."""
+        return self.screen_stack[0].query_one(selector, kind)
+
+    def from_worker(self, fn, *args):
+        """Run fn on the UI thread with a worker's result; dropped if the app closed meanwhile."""
+        def run():
+            try:
+                fn(*args)
+            except NoMatches:
+                if self.screen_stack and self.screen_stack[0].query("#status"):
+                    raise                                   # the app is up: a real bug, don't hide it
+        self.call_from_thread(run)
+
     def say(self, text: str):
-        self.query_one("#status", Static).update(text)
+        self.main("#status", Static).update(text)
 
     def fail(self, e: CoreError):
         self.say(f"[{e.code}] {e.message}")
@@ -290,6 +344,8 @@ class NakApp(App):
         return [Change(s, on, a) for (s, a), on in self.pending.items()]
 
     def check_changes(self):
+        if len(self.screen_stack) > 1:                      # a dialog is open; check after it closes
+            return
         try:
             fp = ops.fingerprint()
         except Exception:                                   # never let polling crash the app
@@ -313,6 +369,10 @@ class NakApp(App):
         self.fill_history()
         self.fill_entries()
         self.fill_context()
+        self.fill_roles()
+        self.fill_plugins()
+        self.fill_builtins()
+        self.fill_deprecated()
         self.fill_launch_choices()
 
     def fill_context(self):
@@ -395,26 +455,269 @@ class NakApp(App):
         try:
             rows = ops.agents()["agents"]
         except CoreError as e:
-            self.call_from_thread(self.fail, e)
+            self.from_worker(self.fail, e)
             return
-        self.call_from_thread(self._fill_agents, rows)
+        self.from_worker(self._fill_agents, rows)
 
     def _fill_agents(self, rows):
-        t = self.query_one("#agents-table", DataTable)
+        t = self.main("#agents-table", DataTable)
         t.clear()
         for r in rows:
             t.add_row(r["name"], r["state"], f"{r['linked']} / {r['active']}", r["skills_folder"], key=r["id"])
 
     FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
-             "profiles": "#profiles-table",
+             "profiles": "#profiles-table", "roles": "#roles-table", "plugins": "#plugins-table",
+             "builtins": "#builtins-table", "updates": "#updates-table", "deprecated": "#deprecated-table",
              "history": "#history-table", "context": "#context-table", "launch": "#launch-agent"}
 
     @on(TabbedContent.TabActivated)
     def _tab_opened(self, event: TabbedContent.TabActivated):
-        """Each tab's keys work as soon as it opens: focus its main widget."""
+        """Each tab's keys work as soon as it opens: focus its main widget. Updates checks
+        upstream the first time it opens (r checks again)."""
         target = self.FOCUS.get(event.pane.id)
         if target:
             self.query_one(target).focus()
+        if event.pane.id == "updates" and self.outdated_rows is None:
+            self.load_outdated()
+
+    # ---- roles, plugins, built-ins (read-only: their files are the source, a applies them)
+
+    def _fill(self, table_id: str, rows: list[tuple], keys: list[str] | None = None):
+        t = self.main(table_id, DataTable)
+        row = t.cursor_coordinate
+        t.clear()
+        for i, r in enumerate(rows):
+            t.add_row(*r, key=keys[i] if keys else None)
+        if t.row_count:
+            t.cursor_coordinate = (min(row.row, t.row_count - 1), 0)
+
+    def fill_roles(self):
+        try:
+            self.roles = ops.roles()["roles"]
+        except CoreError as e:
+            self.roles = []
+            self.fail(e)
+        rows = []
+        for r in self.roles:
+            per = r["per_agent"]
+            statuses = sorted({p["status"] for p in per})
+            rows.append((r["name"], ", ".join(p["agent"] for p in per),
+                         ", ".join(r["tools"]) if r["tools"] is not None else "all",
+                         r["model"] or "-", ", ".join(r["skills"]) or "-", ", ".join(statuses) or "-"))
+        self._fill("#roles-table", rows, [r["name"] for r in self.roles])
+
+    def action_show_role(self):
+        t = self.query_one("#roles-table", DataTable)
+        if not t.row_count:
+            return
+        name = t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
+        r = next((x for x in self.roles if x["name"] == name), None)
+        if r is None:
+            return
+        lines = [f"--- {r['path']}", r["source"].rstrip("\n"), ""]
+        for p in r["per_agent"]:
+            limit = ("tools enforced" if p["enforced"] else
+                     "tools NOT enforced (runs with the session's tools)" if r["tools"] is not None else "every tool")
+            lines.append(f"--- {p['agent']}: {p['status']}; {limit}" + (f" -> {p['file']}" if p["file"] else ""))
+            lines += [f"note: {n}" for n in p["notes"]]
+            if p["text"]:
+                lines.append(p["text"].rstrip("\n"))
+            lines.append("")
+        self.push_screen(TextScreen(f"role {name}", "\n".join(lines)))
+
+    def fill_plugins(self):
+        try:
+            self.plugin_rows = ops.plugins()["plugins"]
+        except CoreError as e:
+            self.plugin_rows = []
+            self.fail(e)
+        self._fill("#plugins-table", [(r["agent"], r["kind"], r["name"], r["status"]) for r in self.plugin_rows],
+                   [f"{r['agent']}|{r['kind']}|{r['name']}" for r in self.plugin_rows])
+
+    def action_show_plugin(self):
+        t = self.query_one("#plugins-table", DataTable)
+        if not t.row_count:
+            return
+        key = t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
+        r = next((x for x in self.plugin_rows if f"{x['agent']}|{x['kind']}|{x['name']}" == key), None)
+        if r is None:
+            return
+        why = {"installed": "installed; nothing to do",
+               "pending": "declared in plugins.toml, not installed yet: the plan installs it, a applies",
+               "unknown": "can't read what this agent has installed (is its CLI on PATH?)",
+               "blocked": "its CLI always writes the real home, so nak won't run it here",
+               "extra": "installed but not in plugins.toml; nak leaves it alone"}[r["status"]]
+        text = "\n".join([f"{r['agent']} {r['kind']} {r['name']}: {why}", "",
+                          "add:", *(r["add"] or ["-"]), "", "remove (nak undo):", *(r["remove"] or ["-"])])
+        self.push_screen(TextScreen(f"{r['kind']} {r['name']}", text))
+
+    def fill_builtins(self):
+        try:
+            d = ops.builtins()
+        except CoreError as e:
+            self.fail(e)
+            return
+        rows = [(r["agent"], r["skill"], r["setting"], r["status"]) for r in d["builtins"]]
+        rows += [(a, "-", "-", "not supported (no builtins key in targets.toml)") for a in d["unsupported"]]
+        self._fill("#builtins-table", rows)
+
+    # ---- updates
+
+    @work(thread=True, exclusive=True, group="outdated")
+    def load_outdated(self):
+        """nak outdated fetches every source, so it runs off the UI thread."""
+        self.from_worker(self.say, "Checking upstream for downloaded skills…")
+        try:
+            rows = ops.outdated()["skills"]
+        except CoreError as e:
+            self.from_worker(self.fail, e)
+            return
+        self.from_worker(self._fill_outdated, rows)
+
+    def _fill_outdated(self, rows):
+        self.outdated_rows = rows
+        self._fill("#updates-table", [(r["skill"], r["status"], r["ref"][:12], (r["latest"] or "-")[:12], r["detail"])
+                                      for r in rows], [r["skill"] for r in rows])
+        behind = sum(r["status"] == "behind" for r in rows)
+        self.say(f"{len(rows)} downloaded skill{'s' if len(rows) != 1 else ''}, {behind} behind. "
+                 f"enter checks one (tests {'on' if self.update_tests else 'off'}, t toggles)."
+                 if rows else "No downloaded skills (skills.lock is empty).")
+
+    def _update_row(self) -> dict | None:
+        t = self.query_one("#updates-table", DataTable)
+        if not t.row_count or not self.outdated_rows:
+            return None
+        name = t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
+        return next((r for r in self.outdated_rows if r["skill"] == name), None)
+
+    def action_toggle_update_tests(self):
+        self.update_tests = not self.update_tests
+        self.say(f"Update checks {'run' if self.update_tests else 'skip'} nak test on the new version"
+                 + (" (starts each signed-in agent)." if self.update_tests else "."))
+
+    def action_update_skill(self):
+        r = self._update_row()
+        if r is None:
+            return
+        if r["status"] != "behind":
+            self.say(f"{r['skill']} is {r['status']}; nothing to update.")
+            return
+        self.say(f"Checking {r['skill']}: fetch, diff, audit" + (", tests…" if self.update_tests else "…"))
+        self.check_update(r["skill"], self.update_tests)
+
+    @work(thread=True, exclusive=True, group="update")
+    def check_update(self, name: str, run_tests: bool):
+        try:
+            c = ops.update_check(name, run_tests=run_tests)
+        except CoreError as e:
+            self.from_worker(self.fail, e)
+            return
+        self.from_worker(self._update_ready, c)
+
+    def _update_ready(self, c):
+        text = report.candidate_text(c)
+        if c.note == "up to date":
+            c.discard()
+            self.say(f"{c.name} is up to date.")
+            return
+        if c.blocked:
+            c.discard()
+            self.push_screen(TextScreen(f"update {c.name}: blocked by the audit; nothing changed", text))
+            return
+        failed = bool(c.tests and c.tests.get("passed") is False)
+
+        def take(force: bool):
+            try:
+                r = ops.vendor_take(c, force=force)
+            except CoreError as e:
+                self.fail(e)
+                return
+            finally:
+                c.discard()
+            self.say(f"{r['dest']} written, skills.lock updated; {r['commit_note']}. The plan relinks it; a applies.")
+            self.reload()
+            self.load_outdated()
+
+        def forced(yes):
+            if yes:
+                take(True)
+            else:
+                c.discard()
+                self.say("Cancelled; nothing changed.")
+
+        def first(yes):
+            if not yes:
+                c.discard()
+                self.say("Cancelled; nothing changed.")
+            elif failed:
+                self.push_screen(ConfirmScreen(f"update {c.name}: the new version FAILED nak test", text,
+                                               "Take it anyway?"), forced)
+            else:
+                take(False)
+        self.push_screen(ConfirmScreen(f"update {c.name}", text, f"Take {c.name} into vendor/ and commit?"), first)
+
+    def action_deprecate_update(self):
+        r = self._update_row()
+        if r is None:
+            return
+        if r["status"] not in ("path_gone", "source_gone"):
+            self.say(f"{r['skill']} is {r['status']}; d deprecates only a skill gone upstream (or use d on Skills).")
+            return
+        self._deprecate(r["skill"])
+
+    # ---- deprecated (restore only: skills are never deleted)
+
+    def fill_deprecated(self):
+        try:
+            rows = ops.list_skills("deprecated")["skills"]
+        except CoreError as e:
+            self.fail(e)
+            return
+        out = []
+        for r in rows:
+            info = r.get("deprecated") or {}
+            out.append((r["name"], info.get("date") or "-", info.get("replaced_by") or "-", info.get("reason") or "-"))
+        self._fill("#deprecated-table", out, [r["name"] for r in rows])
+
+    def action_deprecate_skill(self):
+        name, _ = self._cell()
+        if name is not None:
+            self._deprecate(name)
+
+    def _deprecate(self, name: str):
+        def done(reason):
+            if not reason:
+                self.say("Cancelled; nothing changed (a reason is required).")
+                return
+            try:
+                d = ops.deprecate(name, reason)
+            except CoreError as e:
+                self.fail(e)
+                return
+            self.say(f"Moved {d['from']} to {d['to']}. The plan unlinks it; a applies. Commit the change.")
+            self.reload()
+        self.push_screen(AskScreen(f"Deprecate {name}: why? (goes in DEPRECATED.md; esc cancels)"), done)
+
+    def action_restore_skill(self):
+        t = self.query_one("#deprecated-table", DataTable)
+        if not t.row_count:
+            return
+        name = t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
+
+        def done(yes):
+            if not yes:
+                self.say("Cancelled; nothing changed.")
+                return
+            try:
+                d = ops.restore(name)
+            except CoreError as e:
+                self.fail(e)
+                return
+            back = f" and back in {', '.join(d['profiles'])}" if d["profiles"] else ""
+            self.say(f"{name} is back at {d['to']}{back}. The plan relinks it; a applies. Commit the change.")
+            self.reload()
+        self.push_screen(ConfirmScreen(f"restore {name}", f"{name} moves from deprecated/ back to where it was.",
+                                       f"Restore {name}?"), done)
 
     # ---- skills: pending toggles
 
@@ -522,6 +825,8 @@ class NakApp(App):
         self.reload()
         self.load_agents()
         self.say("Refreshed.")
+        if self.query_one(TabbedContent).active == "updates":
+            self.load_outdated()
 
     # ---- hooks and MCP servers
 

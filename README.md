@@ -661,13 +661,18 @@ The main interface is a terminal UI built with Textual (the optional `nak[tui]` 
 | --- | --- |
 | Agents | installed / signed in (checked in the background), skills linked out of active |
 | Skills | skills × agents grid with each skill's group; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches names, groups and descriptions. Changed cells show `*`. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
+| Roles | each role in `roles/`: which agents get it, its tools, model and skills, and whether it's applied; `enter` shows the role and the file each agent gets, with its tools marked enforced or not (Codex can't limit them) |
 | Hooks | `hooks.yaml` entries × agents (`on`, `off`, `-` = not for that agent); `space` turns one on or off in `hooks.yaml` straight away (space again reverts), `enter` shows its settings and script |
 | MCP | `mcp.yaml` servers × agents, the same keys |
+| Plugins | `plugins.toml` marketplaces and plugins per agent: `installed`, `pending` (the plan installs it; `a` applies), `blocked` (its CLI can't be kept out of the real home), `unknown`, or `extra` (installed, not declared; left alone); `enter` shows the install and uninstall commands |
+| Built-ins | `builtins.toml` per agent, each setting `applied` or `pending`; agents with no control show as not supported |
 | Profiles | `enter` switches this machine's profile, `s` saves the current set as a new profile |
+| Updates | `nak outdated` in the background the first time it opens (`r` again); `enter` on a `behind` skill shows the diff, audit and (with `t` on) `nak test` of the new version, then takes it into `vendor/` and commits after a confirm. Nothing blocked by the audit can be taken; failing tests ask a second time (`--force`). `d` deprecates a skill gone upstream |
+| Deprecated | retired skills with date, replacement and reason; `u` restores one after a confirm. `d` on the Skills tab deprecates (asks why). Skills are never deleted |
 | History | the change journal; `u` undoes the newest apply |
 | Launch | pick an agent and a profile, tick or untick skills for a one-off set, then Start. What the agent can't do for one session greys Start out with the reason; Start hands the terminal to the agent and the TUI comes back when it exits |
 
-`n` on any tab opens a form for a new skill, hook or MCP server: **Scaffold** runs `nak new`, **Draft with agent** hands the terminal to `nak author` and comes back when the agent exits. The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch or a hook turned on); `esc` discards pending skill toggles (hook and MCP toggles are already file edits); `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges and the other tabs below (they arrive with their phases).
+`n` on any tab opens a form for a new skill, hook or MCP server: **Scaffold** runs `nak new`, **Draft with agent** hands the terminal to `nak author` and comes back when the agent exits. The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch or a hook turned on); `esc` discards pending skill toggles (hook and MCP toggles are already file edits); `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges, and the extras in the table below that the built tabs don't have yet (test results and fuzzy search on Skills, MCP sign-in status, profile compare, git log in History, token estimates in Context).
 
 **Structure.** The CLI and the TUI are two front-ends on one Python core. Only the core touches disk or calls agents' own CLIs, so the two can't behave differently.
 
@@ -707,7 +712,7 @@ nak/
 | Built-ins | Each agent's bundled skills and their policy |
 | Profiles | Switch, create from current set, compare |
 | Updates | Outdated vendor skills; diff + audit + tests, approve in place |
-| Deprecated | Retired skills; restore or delete |
+| Deprecated | Retired skills; restore (skills are never deleted) |
 | Context | Estimated startup tokens per agent and what costs most |
 | History | Change journal + git log, with undo |
 
