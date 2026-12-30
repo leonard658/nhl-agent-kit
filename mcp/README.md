@@ -17,7 +17,7 @@ kit-echo:
 
 ## How nak uses it
 
-`nak` writes each server from `mcp.yaml` into every agent (README "MCP servers and plugins"): Claude Code through `claude mcp add-json --scope user`, Codex as `[mcp_servers.<name>]` in nak's block of `config.toml`, Antigravity in `~/.gemini/config/mcp_config.json`. A `script:` becomes nak's Python plus the script's absolute path.
+`nak` adds each server from `mcp.yaml` to Claude Code through `claude mcp add-json --scope user` (README "MCP servers and plugins"). A `script:` becomes nak's Python plus the script's absolute path.
 
 ## Rules
 

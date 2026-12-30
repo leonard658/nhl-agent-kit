@@ -1,6 +1,6 @@
 # core/
 
-My own skills that work in **every** agent. This is the main library.
+My own skills. This is the main library. They don't assume a specific agent, so they'd work in another one too.
 
 ## What goes here
 
@@ -61,7 +61,7 @@ core/
 
 ## How nak uses it
 
-`nak` links each skill folder that contains a `SKILL.md`, at the top or in a category, into every agent's skills folder by its name, but only if the skill is in the active set (`profiles/` or local state). Everything else is the library, reachable through `help`. This README is never linked.
+`nak` links each skill folder that contains a `SKILL.md`, at the top or in a category, into Claude Code's skills folder by its name, but only if the skill is in the active set (the profile). Everything else is the library, reachable through `help`. This README is never linked.
 
 ## Don't
 

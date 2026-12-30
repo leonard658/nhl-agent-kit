@@ -19,7 +19,7 @@ frontend/          # every skill in core/frontend/ (and agents/<agent>/frontend/
 ## How nak uses it
 
 - `nak profile` lists profiles; `nak profile <name>` switches the active set on this machine (then `nak apply`). A profile that names an unknown skill is refused.
-- `nak run <agent> --profile <name>` applies it to one session only, without touching the agent's folder: Claude Code can add and hide skills for a session, Codex can only hide them, Antigravity neither. When the agent can't, nak run refuses; it never switches globally instead. See the root README, "Profiles".
+- `nak run claude --profile <name>` (or Start in the TUI) applies it to one session only, adding and hiding skills through launch flags. Any profile works this way without switching or applying anything. See the root README, "Profiles".
 - The chosen profile is stored per machine in `~/.config/nak/profile` (one name; missing means `default`). `nak undo` doesn't change it.
 - `default.txt` holds `help` (the library catalog), `kit` (the `/kit` command) and the `kit-canary` fixture. `kit-narrow.txt` and `kit-swap.txt` are test fixtures for `nak run` (one only hides a skill, the other adds one too); remove them with the other fixtures once the framework is done.
 - The profile is the whole answer: nothing per machine is added on top. A machine that needs a different set gets its own profile. (`~/.config/nak/enabled`, from older versions, is ignored and can be deleted.)
@@ -37,7 +37,7 @@ tools  = ["read", "grep", "glob"]     # neutral names; nak run gives the session
 mcp    = ["github"]                   # MCP servers from mcp.yaml (phase 8)
 ```
 
-`nak run` applies `tools` through the agent's launch flags (Claude Code `--tools`, plus `Skill`) and refuses it for agents that can't (Codex, Antigravity). `nak deprecate` edits a `.toml` profile's `skills` list in place and refuses if it can't do that safely.
+`nak run` applies `tools` through Claude Code's `--tools` flag (plus `Skill`, so skills still load). `nak deprecate` edits a `.toml` profile's `skills` list in place and refuses if it can't do that safely.
 
 ## Profiles vs roles
 

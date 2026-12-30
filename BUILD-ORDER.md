@@ -2,6 +2,8 @@
 
 Working checklist for building the whole `nak` framework (README Roadmap phases 1–8) before any library content. Real skills, roles, hooks and settings wait until the framework is done. Every phase is built and proven with small **test fixtures** in the style of `kit-canary` (named `kit-*`, narrow descriptions, marked as fixtures), never real content. Delete this file once the framework is done.
 
+> **Claude Code only since 2026-12-30.** Codex and Antigravity support was removed to keep the tool simple; commit `7c586ab` is the last one with it (README "One agent for now"). Everything below is history and is left as it was written, so it still names all three. Open items that were only about Codex or Antigravity are closed as *dropped*.
+
 ## Before starting
 
 - [x] Check this Windows machine has Developer Mode on (needed for symlinks; otherwise `nak` must use `--copy`). **Off as of 2026-12-12**: symlink creation fails with "A required privilege is not held by the client". Turn it on, or `nak` needs `--copy` here.
@@ -11,7 +13,7 @@ Working checklist for building the whole `nak` framework (README Roadmap phases 
 ## Done: inputs nak reads
 
 1. [x] `targets.toml`: agent paths, tool name map, model name map. Claude Code and Antigravity were tested live in their real global folders.
-   - [ ] **Codex is not tested live.** Its login had expired (`codex exec` returned 401 `invalid_refresh_token`). Run `codex login`, then check that Codex loads: a skill from `~/.agents/skills`, a role from `~/.codex/agents/<name>.toml` with `model = "gpt-5.6-luna"` / `"gpt-6-astra"`, and `~/.codex/AGENTS.md` as a generated copy.
+   - [x] *Dropped (Claude Code only).* **Codex is not tested live.** Its login had expired (`codex exec` returned 401 `invalid_refresh_token`). Run `codex login`, then check that Codex loads: a skill from `~/.agents/skills`, a role from `~/.codex/agents/<name>.toml` with `model = "gpt-5.6-luna"` / `"gpt-6-astra"`, and `~/.codex/AGENTS.md` as a generated copy.
    - [ ] `hooks` and `mcp` paths are not tested for any agent yet.
 2. [x] `instructions/global.md`: left empty on purpose, so every agent runs as shipped.
 3. [x] `core/kit-canary/`: test skill. Replies `KIT-CANARY-OK kit-canary v1` when asked for the "kit canary check". Its `tests.yaml` passed 8/8 by hand in Claude Code and Antigravity.
@@ -38,12 +40,12 @@ Working checklist for building the whole `nak` framework (README Roadmap phases 
 10. [x] Phase 1 check on this machine (2026-12-13): `nak apply` into the real home → kit-canary loaded from the user-scope folder in Claude Code, Antigravity and Codex, each proven from its own event stream → `nak undo` → gone in all three, and the real skill folders are identical to before (30/30 checks).
    - [x] The check is in the repo: `nak-check-real-home` (`nak/check_real_home.py`, evidence rules shared with the live tests in `nak/liveproof.py`). Passed on this machine 29/29.
    - [ ] Second machine (another Windows PC): paste the README's "New machine setup" prompt into an agent there; it clones, installs, and runs `nak-check-real-home`. Later also a Linux VPS or Mac, which will exercise symlink mode.
-   - [ ] Codex hooks are parsed but didn't fire in a test (phase 6).
+   - [x] *Dropped (Claude Code only).* Codex hooks are parsed but didn't fire in a test (phase 6).
 
 ### Added after the phase 1 check
 
 11. [x] Signing in is optional, and sign-in status is visible. Each agent's `auth` command in `targets.toml` (no model call; exit 0 = signed in). `nak/core/status.py` + `ops.agents()` + `nak agents`: installed / signed in / signed out / unknown, skills linked out of active. `nak-check-real-home` and the live tests skip agents that aren't installed or signed in (`--require-all` to insist). 12 tests; 10/10 planted bugs caught.
-    - [ ] Phase 3: the TUI's Agents tab shows `ops.agents()` (designed in README "Interface").
+    - [x] Phase 3: the TUI's Agents tab shows `ops.agents()`; since 2026-12-30 the Launch tab says it instead.
 
 ## Next: the rest of the framework (Roadmap phases 2–8)
 
@@ -66,10 +68,10 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 5. [x] `nak/core/session.py` + `targets.toml` `session` key + `ops.run()` + `nak run <agent> [--profile X] [--dry-run] [-- agent args]`. Session set = profile's active set; compared with what nak has linked in the agent's folder now. Claude: extra skills linked into `~/.local/state/nak/run/<profile>/.claude/skills` + `--add-dir`, removals via `--settings`. Codex: removals via `-c`; adding refuses. Antigravity: refuses unless nothing differs.
 6. [x] Live proof `nak/test_live_help.py`: per agent, `help` linked and `kit-library-probe` not; the event stream must show `help` loaded, `nak list --library`, then `nak show kit-library-probe`, then the marker, with no tool call naming the repo. Control: `help` disabled → no `nak show`, no marker for Claude and Codex; Antigravity (no tool limits) found `nak` on PATH by itself, so the rule requires help loaded *before* `nak list` and its control only checks the rule never credits help. `nak` reached through a shim (inside the workspace for Codex, whose sandbox user can't read the rest of `%TEMP%`); nak's config and state moved out of the workspace.
    - [ ] `nak` is not on PATH on this machine yet (venv install). `help` can't work in real sessions until it is: add `.venv/Scripts` to the user PATH, or `pipx install -e .`.
-   - [ ] Not checked: whether Codex's `-c skills.config=[...]` replaces or adds to `[[skills.config]]` entries in the user's own config.toml (nak run would drop the user's own disables for that session if it replaces them).
+   - [x] *Dropped (Claude Code only).* Not checked: whether Codex's `-c skills.config=[...]` replaces or adds to `[[skills.config]]` entries in the user's own config.toml (nak run would drop the user's own disables for that session if it replaces them).
    - [ ] `nak run` is proven in print mode (`-p`, `debug prompt-input`); an interactive session was not driven by a test.
    - [x] Session folders named by a hash of exactly what they hold, set up incrementally under nak's lock, pruned after 30 days unused (2026-12-14). 9 new tests; 13/13 planted bugs caught; step 5's 18 re-run, 18/18.
-   - [ ] Phase 5 candidate: Codex all-linked mode (every skill linked, extras hidden by nak-written `[[skills.config]]` in config.toml, a profile's skills enabled with `-c`). First prove `-c skills.config` adds to the file's entries instead of replacing them (`codex debug prompt-input`).
+   - [x] *Dropped (Claude Code only).* Phase 5 candidate: Codex all-linked mode (every skill linked, extras hidden by nak-written `[[skills.config]]` in config.toml, a profile's skills enabled with `-c`). First prove `-c skills.config` adds to the file's entries instead of replacing them (`codex debug prompt-input`).
 
 **Decision (2026-12-14): a profile holds a whole session setup, not just skills.** Skills, MCP servers, tool limits, and later anything else a session can be given. `nak run` and the TUI launcher apply whatever a profile holds, each part through that agent's per-session launch flags, and refuse what an agent can't do for one session (never switching globally). Plan:
 - Profile format grows from `profiles/<name>.txt` (skills only) to `profiles/<name>.toml` with one section per kind (`skills`, `mcp`, `tools`). `.txt` keeps working as skills-only, so nothing breaks.
@@ -179,6 +181,11 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 4. [x] Launch walks through what an agent needs first (`ops.launch_setup`): switch the profile, apply, with a confirm each.
 5. [ ] `nak/test_live_help.py`'s control still calls `nak disable help`, which no longer exists; it needs a profile without `help`.
 6. [ ] Later, if missed: add one skill to a single launch from the Launch tab.
+
+**Claude Code only (2026-12-30).** The Launch checklist of the step above (switch the whole machine's profile because Codex can't add a skill for one session) showed that per-agent differences made the tool confusing.
+1. [x] Codex and Antigravity removed from `targets.toml`, `nak/`, tests, CI, `agents/` and the docs. Kept: `targets.toml` describes the agent, the core loops over its sections, and the `two_agents` fixture tests that with a made-up second agent.
+2. [x] TUI for one agent: no agent picker, no Agents tab (Launch says when Claude Code isn't installed or signed in), no per-agent columns, no setup checklist. Any profile starts without applying.
+3. [ ] Tried on Nicky's Windows machine, then put on main.
 
 ## Later: library content (after the framework)
 

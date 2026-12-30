@@ -9,7 +9,7 @@ Mirrors where the skill came from:
 ```
 deprecated/
 ├── core/<skill>/
-├── agents/<agent>/<skill>/     # or a whole retired agent's folder
+├── agents/<agent>/<skill>/
 └── vendor/<owner>/<skill>/
 ```
 
@@ -22,7 +22,7 @@ Each retired skill has a `DEPRECATED.md` beside its `SKILL.md`: date, reason, an
 | Command | What it does |
 | --- | --- |
 | `nak deprecate <skill> --reason "…" [--replaced-by <skill>]` | Moves the skill here, writes `DEPRECATED.md`, unlinks it on next apply, swaps the replacement into profiles |
-| `nak deprecate --agent <agent>` | Retires a whole agent's folder and drops the agent from `targets.toml` |
+
 | `nak restore <skill>` | Moves it back and relinks it if it was active |
 | `nak list --deprecated` | Lists retired skills with date, reason and replacement |
 

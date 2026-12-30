@@ -1,6 +1,6 @@
 # Working on nhl-agent-kit
 
-This repo is Nicky's single source of truth for every coding agent's skills, custom agents, hooks and settings. It is synced across machines with git and connected to each agent by the `nak` tool. The full design is in `README.md`.
+This repo is Nicky's single source of truth for Claude Code's skills, custom agents, hooks and settings. It is synced across machines with git and connected to Claude Code by the `nak` tool. Claude Code is the only agent for now; others may come back (README "One agent for now"). The full design is in `README.md`.
 
 ## Before you change anything
 
@@ -11,13 +11,13 @@ This repo is Nicky's single source of truth for every coding agent's skills, cus
 ## Rules
 
 - **Never edit `vendor/`.** It holds downloaded skills, changed only by `nak update`. Small tweaks go in `patches/`; bigger changes fork the skill into `core/`.
-- **Never edit files outside this repo** (agent config folders like `~/.claude`, `~/.codex`, `~/.gemini`) by hand. Change the source here and run `nak plan` / `nak apply`.
+- **Never edit files outside this repo** (`~/.claude` and any other config folder) by hand. Change the source here and run `nak plan` / `nak apply`.
 - **Never delete skills.** Retire them with `nak deprecate`.
 - **Skill and role names are unique across the whole repo.** Check `nak list` before adding one.
-- **Core skills must not assume a specific agent.** Agent-only skills go in `agents/<agent>/` with a prefix (`cc-`, `cx-`, `ag-`).
+- **Core skills must not assume a specific agent.** Agent-only skills go in `agents/<agent>/` with a prefix (`cc-` for Claude Code).
 - **Every new skill gets a `tests.yaml`** with prompts that should and shouldn't trigger it. Run `nak test <skill>` before committing.
-- **Scripts use relative paths and plain bash or Python**, so they run the same under any agent.
-- **Never replace or edit an agent's built-in system prompt.** Don't add Claude Code's `--system-prompt` / output styles or Codex's `instructions` / `model_instructions_file` anywhere. Global instructions go only in `instructions/global.md`, which is added on top of the built-in prompt; keep it a few lines.
+- **Scripts use relative paths and plain bash or Python**, so they run the same on any machine and under any agent.
+- **Never replace or edit an agent's built-in system prompt.** Don't add Claude Code's `--system-prompt` or output styles anywhere. Global instructions go only in `instructions/global.md`, which is added on top of the built-in prompt; keep it a few lines.
 - **No secrets in the repo.** Config files hold environment variable names only.
 - **Run `nak audit` on anything that adds scripts, hooks or shell commands**, and show me the output.
 - **Show the plan before applying.** Run `nak plan` and show me the result before `nak apply`.

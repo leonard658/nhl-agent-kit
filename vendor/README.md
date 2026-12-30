@@ -13,7 +13,7 @@ Each skill has an entry in `skills.lock` at the repo root: source repo, path, pi
 ## Adding a skill
 
 ```
-nak add <owner/repo> --skill <path> [--ref <branch|tag|commit>] [--agents claude,codex]
+nak add <owner/repo> --skill <path> [--ref <branch|tag|commit>] [--agents claude]
 ```
 
 `nak` fetches it, shows every file and runs `nak audit` (hidden Unicode, scripts, shell commands, network calls, writes outside the folder, hooks). Hidden characters block it; anything else needs your yes. Then it copies it here, writes the lock entry and commits those two paths (no push). It is **not** enabled until you enable it.
