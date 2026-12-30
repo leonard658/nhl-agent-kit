@@ -60,3 +60,12 @@ def candidate_text(c) -> str:
         else:
             out += test_text({**d["tests"], "skill": d["skill"]}).splitlines()[1:]
     return "\n".join(out)
+
+
+def contents_text(d: dict) -> str:
+    """A session's contents (ops.session_contents), the profile's skills first."""
+    out = []
+    for g in d["groups"]:
+        count = "" if g["items"] and g["items"][0].startswith("(") else f" ({len(g['items'])})"
+        out += [g["title"] + count, "  " + (", ".join(g["items"]) or "none"), ""]
+    return "\n".join(out + [f"Note: {n}" for n in d["notes"]])

@@ -63,6 +63,10 @@
 #                  missing = can't; nak run refuses a profile with mcp
 #   prompt_flag    how the CLI takes an opening prompt for an interactive session (`nak author`):
 #                  missing = as the last argument (claude "...", codex "..."); else this flag before it
+#   session_contents how nak asks the agent what a session would have (nak/core/contents.py):
+#                    "init-event"   = the init event of claude -p, stopped before any model call
+#                    "prompt-input" = codex debug prompt-input, and codex mcp list
+#                  missing = the agent can't say; only the profile's skills are shown
 #   session_tools  how `nak run` gives a session only a .toml profile's `tools`:
 #                    "tools-flag" = --tools <names> (plus session_tools_always, e.g. Skill)
 #                  missing = can't; nak run refuses a profile with tools
@@ -119,6 +123,7 @@ session_add    = "add-dir"                    # checked live 2026-12-14 (Claude 
 session_remove = "skill-overrides"
 session_tools  = "tools-flag"
 session_mcp    = "mcp-config"
+session_contents = "init-event"               # checked live 2026-12-29 (Claude Code 2.1.358)
 plugins        = "claude-cli"
 session_tools_always = ["Skill"]              # so the session can still load skills
 
@@ -146,6 +151,7 @@ permissions  = "toml-block"
 project_skills = ".agents/skills"
 builtins       = "skills-config"              # checked live 2026-12-14 (0.153.4): by name, in the user config.toml
 session_mcp    = "config-flags"
+session_contents = "prompt-input"
 plugins        = "codex-cli"
 session_remove = "skills-config"              # checked live 2026-12-14; adding would need a second CODEX_HOME
 

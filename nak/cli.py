@@ -334,6 +334,10 @@ def _names(values) -> list[str]:
 def cmd_run(args):
     import shlex
     from nak.core import ops
+    if args.contents:
+        from nak.core import report
+        d = ops.session_contents(args.agent, args.profile)
+        return Result(d, report.contents_text(d))
     extra = args.agent_args             # argparse already dropped the first --; a second one is the agent's
     sets = {"with_": _names(args.with_), "without": _names(args.without)}
     if not args.dry_run and not args.json:
@@ -694,6 +698,8 @@ COMMANDS = {
                     p.add_argument("--without", action="append", metavar="SKILLS",
                                    help="leave these skills out of the session (comma-separated)"),
                     p.add_argument("--dry-run", action="store_true", help="show the command; start nothing, write nothing"),
+                    p.add_argument("--contents", action="store_true",
+                                   help="list every skill and tool the session would have, as the agent reports it"),
                     p.add_argument("agent_args", nargs="*", metavar="-- ARGS", help="passed to the agent after --"))),
     "add":       ("Vendor a downloaded skill", lambda p: (
                     p.add_argument("source", metavar="repo", help="github.com/owner/repo, owner/repo, a git URL or a local git folder"),

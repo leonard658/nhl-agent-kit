@@ -971,6 +971,20 @@ def author(topic: str, name: str | None = None, agent: str = "claude", brief: st
     return out
 
 
+def session_contents(agent: str, profile: str | None = None) -> dict:
+    """Everything a session with this profile would have, as the agent itself lists it
+    (nak/core/contents.py). Takes a few seconds; no model call. Like nak run, it writes only
+    nak's own session folder."""
+    from nak.core import contents
+    from nak.core import session as sessmod
+    now = load()
+    if profile is not None:
+        _check_profile(now, profile)
+    s = sessmod.build(now, load(profile=profile or now.profile), agent)
+    sessmod.prepare(s, now.agents[agent], now.repo)
+    return contents.read(now, s, Path.cwd())
+
+
 def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
         dry_run: bool = False, with_: list[str] | None = None, without: list[str] | None = None) -> dict:
     """Start an agent with a profile's skill set for that session only (nak/core/session.py).
