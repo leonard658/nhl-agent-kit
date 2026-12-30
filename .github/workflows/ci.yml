@@ -1,6 +1,6 @@
 # CI for the kit (README "CI"). Needs no secrets, so it runs as-is in a fork.
-# Every check is a nak command. The agent CLIs are installed but never signed in:
-# nak doctor --ci only uses what they report without a model call.
+# Every check is a nak command. Claude Code is installed but never signed in:
+# nak doctor --ci only uses what it reports without a model call.
 name: ci
 
 on:
@@ -47,11 +47,11 @@ jobs:
         run: python -m pip install -e ".[test]"
       - name: Fast tests (includes symlink mode, which Windows without Developer Mode can't run)
         run: python -m pytest -q -p no:cacheprovider
-      - name: Install the agent CLIs (signed out)
-        run: npm install -g @anthropic-ai/claude-code @openai/codex
+      - name: Install Claude Code (signed out)
+        run: npm install -g @anthropic-ai/claude-code
       - name: Apply the kit into this runner's home
         run: nak apply --yes
-      - name: Doctor (each agent lists nak's links without signing in)
+      - name: Doctor (Claude Code lists nak's links without signing in)
         run: nak doctor --ci
       - name: Sync leaves the repo unchanged
         run: |
