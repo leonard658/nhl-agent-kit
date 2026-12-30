@@ -48,6 +48,7 @@ MARKER = ".nak-copy"
 MODES = ("auto", "symlink", "junction", "copy")
 LINK_KINDS = ("symlink", "junction")
 KEEP_DAYS = 30
+LOCK_WAIT = 5.0                 # seconds to wait for another nak command
 
 
 class PlanError(CoreError):
@@ -413,20 +414,27 @@ def _matches(path: Path, repo: Path, expected: Entry) -> bool:
 
 @contextlib.contextmanager
 def lock():
-    """One writer at a time (CLI and TUI). The OS releases it if the process dies."""
+    """One writer at a time (CLI and TUI). Waits LOCK_WAIT seconds for the other one: the TUI
+    sets up a session folder in the background while you press Start or apply. The OS
+    releases it if the process dies."""
     state_dir().mkdir(parents=True, exist_ok=True)
     f = open(state_dir() / "lock", "a+")
     try:
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise PlanError("locked", "another nak command is changing things right now; try again") from None
+        deadline = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise PlanError("locked", "another nak command is changing things right now; try again") from None
+                time.sleep(0.05)
         try:
             yield
         finally:

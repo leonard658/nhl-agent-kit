@@ -450,6 +450,24 @@ def test_only_one_writer_at_a_time(fake_repo, fake_home):
     plan.apply(p)                                             # released afterwards
 
 
+def test_waits_for_a_command_that_is_about_to_finish(fake_repo, fake_home, monkeypatch):
+    """The TUI sets up a session folder in the background; Start or apply right then must work."""
+    import threading
+    monkeypatch.setattr(plan, "LOCK_WAIT", 10)
+    held = threading.Event()
+
+    def other():
+        with plan.lock():
+            held.set()
+            time.sleep(0.4)
+    t = threading.Thread(target=other)
+    t.start()
+    held.wait()
+    with plan.lock():
+        pass
+    t.join()
+
+
 def test_old_journals_and_backups_are_pruned(fake_repo, fake_home):
     plan.apply(build())
     old = "20000101T000000000000Z"

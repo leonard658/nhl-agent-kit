@@ -118,6 +118,13 @@ def add_second_agent(repo: Path):
     f.write_text(text + section, encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def no_lock_wait(monkeypatch):
+    """A test that holds nak's lock gets its refusal at once."""
+    from nak.core import plan
+    monkeypatch.setattr(plan, "LOCK_WAIT", 0)
+
+
 @pytest.fixture
 def two_agents(fake_repo) -> Path:
     add_second_agent(fake_repo)
