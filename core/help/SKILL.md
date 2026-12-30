@@ -15,5 +15,5 @@ Most of the kit's skills aren't loaded in this session, to keep context small. T
 Rules:
 
 - Read the library only through `nak`. Don't search the disk for skill files or open them directly.
-- `nak show` is all it takes to use a skill. Don't run `nak enable`, `nak profile` or `nak apply` unless the user asks to change what's loaded.
+- `nak show` is all it takes to use a skill. Don't edit profiles or run `nak profile` or `nak apply` unless the user asks to change what's loaded.
 - If `nak` isn't found, tell the user it isn't on PATH (see "New machine setup" in the kit's README) and carry on without the library.

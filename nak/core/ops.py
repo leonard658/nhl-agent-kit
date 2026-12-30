@@ -2,16 +2,15 @@
 
 Each function returns plain data (dicts, lists, Plan) and raises CoreError on failure.
 Agent folders are written only through plan.apply / plan.undo. The only other files
-written here are nak's own per-machine choices, ~/.config/nak/enabled and
-~/.config/nak/profile, and a new profiles/<name>.txt from save_profile (never an
-existing one).
+written here are nak's own per-machine choice, ~/.config/nak/profile, and profiles/:
+set_in_profile adds or drops one skill's line, save_profile writes a new file.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 
 from nak.core import paths
@@ -22,8 +21,8 @@ from nak.core.plan import Plan
 from nak.core.state import State
 
 
-def load(profile: str | None = None, enabled: str | None = None) -> State:
-    return statemod.load(profile=profile, enabled=enabled)
+def load(profile: str | None = None) -> State:
+    return statemod.load(profile=profile)
 
 
 def _problems(st: State) -> list[dict]:
@@ -132,191 +131,20 @@ def undo() -> dict:
     return planmod.undo()
 
 
-# ---------------------------------------------------------------- enable / disable
-
-def _enabled_file() -> Path:
-    return statemod.config_dir() / "enabled"
-
-
-def _parse_line(line: str) -> tuple[str, str | None] | None:
-    body = line.split("#", 1)[0].split()
-    if not body or len(body) > 2:
-        return None
-    return body[0].lstrip("+-"), (body[1] if len(body) == 2 else None)
-
-
-def _read_enabled() -> str:
-    f = _enabled_file()
-    return f.read_text(encoding="utf-8") if f.is_file() else ""
-
-
-def _write_enabled(text: str):
-    f = _enabled_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(text, encoding="utf-8")
-
-
-def _active(st: State, name: str, agents) -> dict[str, bool]:
-    return {a: name in [x.name for x in st.active[a]] for a in agents}
-
-
-def _toggle(text: str, name: str, on: bool, agent: str | None) -> tuple[str, dict]:
-    """The enabled file's text after turning a skill on or off (all agents, or one).
-    Pure: reads the repo, writes nothing. Changes only the lines about this skill: drops
-    them, and adds one line only if that's still needed. A name ending in "/" is a group."""
-    st = load(enabled=text)
-    if agent is not None and agent not in st.agents:
-        raise CoreError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(st.agents)})")
-    if statemod.is_group_ref(name):
-        return _toggle_group(text, st, name, on, agent)
-    if name not in st.skills:
-        if name in st.deprecated:
-            if on:
-                raise CoreError("deprecated_skill", f"'{name}' is deprecated; nak restore {name} first")
-        else:
-            raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
-    skill = st.skills.get(name)
-    if on and agent and not skill.available_to(agent):
-        raise CoreError("wrong_agent", f"'{name}' is only for {skill.scope}")
-    targets = [a for a in ([agent] if agent else st.agents) if skill is None or skill.available_to(a)]
-    if on and not targets:
-        raise CoreError("wrong_agent", f"'{name}' can't be linked into any agent")
-
-    lines = text.splitlines()
-
-    def ours(line):
-        parsed = _parse_line(line)
-        return parsed is not None and parsed[0] == name and (agent is None or parsed[1] == agent)
-
-    def join(ls):
-        return "".join(l + "\n" for l in ls)
-
-    def satisfied(t):
-        return all(v == on for v in _active(load(enabled=t), name, targets).values())
-
-    kept = [l for l in lines if not ours(l)]
-    removed = len(lines) - len(kept)
-    new = join(kept) if removed else text
-    added = None
-    if not satisfied(new):
-        added = ("" if on else "-") + name + (f" {agent}" if agent else "")
-        new = join(kept + [added])
-        if not satisfied(new):
-            raise CoreError("not_applied", f"couldn't turn '{name}' {'on' if on else 'off'}; "
-                                           f"check {_enabled_file()} for conflicting lines")
-    before, after = _active(st, name, targets), _active(load(enabled=new), name, targets)
-    return new, {"skill": name, "on": on, "agent": agent, "changed": before != after,
-                 "active": after, "line_added": added, "lines_removed": removed}
-
-
-def _toggle_group(text: str, st: State, ref: str, on: bool, agent: str | None) -> tuple[str, dict]:
-    """_toggle for a group ("frontend/"): one line for the group; lines about the group or
-    its skills (for the same agents) are dropped first, so the group line decides."""
-    ref = ref.strip("/") + "/"
-    if ref.strip("/") not in statemod.groups(st.skills) | statemod.groups(st.deprecated):
-        known = ", ".join(g + "/" for g in sorted(statemod.groups(st.skills))) or "none"
-        raise CoreError("unknown_group", f"no group named '{ref}' (groups: {known})")
-    members = statemod.expand(ref, st.skills)
-    targets = [a for a in ([agent] if agent else st.agents)]
-    pairs = [(n, a) for n in members for a in targets if st.skills[n].available_to(a)]
-    if on and not pairs:
-        raise CoreError("empty_group", f"'{ref}' has no live skill that can be linked"
-                                       + (f" into {agent}" if agent else ""))
-
-    def states(s: State) -> dict[str, dict[str, bool]]:
-        out = {}
-        for n, a in pairs:
-            out.setdefault(n, {})[a] = n in [x.name for x in s.active[a]]
-        return out
-
-    def ours(line):
-        parsed = _parse_line(line)
-        if parsed is None or (agent is not None and parsed[1] != agent):
-            return False
-        return parsed[0].strip("/") + "/" == ref if parsed[0].endswith("/") else parsed[0] in members
-
-    lines = text.splitlines()
-    kept = [l for l in lines if not ours(l)]
-    removed = len(lines) - len(kept)
-    join = lambda ls: "".join(l + "\n" for l in ls)
-    satisfied = lambda t: all(v == on for per in states(load(enabled=t)).values() for v in per.values())
-    new = join(kept) if removed else text
-    added = None
-    if not satisfied(new):
-        added = ("" if on else "-") + ref + (f" {agent}" if agent else "")
-        new = join(kept + [added])
-        if not satisfied(new):
-            raise CoreError("not_applied", f"couldn't turn '{ref}' {'on' if on else 'off'}; "
-                                           f"check {_enabled_file()} for conflicting lines")
-    before, after = states(st), states(load(enabled=new))
-    return new, {"skill": ref, "group": True, "skills": members, "on": on, "agent": agent,
-                 "changed": before != after, "active": after, "line_added": added, "lines_removed": removed}
-
-
-def set_enabled(name: str, on: bool, agent: str | None = None) -> dict:
-    """Turn a skill on or off on this machine (all agents, or one). Doesn't touch agent
-    folders; run plan / apply afterwards. Rewrites only the lines about this skill."""
-    old = _read_enabled()
-    new, info = _toggle(old, name, on, agent)
-    if new != old:
-        _write_enabled(new)
-    return {**info, "file": str(_enabled_file())}
-
-
-# ---------------------------------------------------------------- pending changes (TUI)
-
-@dataclass(frozen=True)
-class Change:
-    skill: str
-    on: bool
-    agent: str | None = None            # None: every agent
-
-
-def preview(changes: list[Change], mode: str = "auto") -> dict:
-    """What a list of pending on/off changes would do, writing nothing: the enabled file's
-    new text and the plan for it. Changes are applied in order (a later one wins).
-    Returns {"base", "enabled", "changes", "plan"}; pass the whole dict to apply_changes."""
-    base = _read_enabled()
-    text, results = base, []
-    for c in changes:
-        text, info = _toggle(text, c.skill, c.on, c.agent)
-        results.append(info)
-    return {"base": base, "enabled": text, "changes": results,
-            "plan": planmod.build(load(enabled=text), mode)}
-
-
 def _steps(p: Plan) -> list[dict]:
     return [s.to_dict() for s in p.steps] + [f.to_dict() for f in p.files] + [c.to_dict() for c in p.commands]
 
 
-def apply_changes(pv: dict) -> dict:
-    """Write a preview's enabled file and apply its plan, together under nak's lock.
-    Refuses if the enabled file or the agents' folders changed since the preview (the plan
-    shown must be the plan applied). If applying fails, the enabled file is put back; the
-    links already made stay in the journal, and nak undo reverts them."""
-    f = _enabled_file()
+def apply_shown(shown: Plan) -> dict:
+    """Apply a plan someone has read. Under nak's lock, works the plan out again and refuses
+    if it's no longer the one shown (a profile, a hook or an agent's folder changed)."""
     with planmod.lock():
-        if _read_enabled() != pv["base"]:
-            raise CoreError("stale_changes", f"{f} changed since the preview; preview again")
-        p = planmod.build(load(enabled=pv["enabled"]), pv["plan"].mode)
+        p = planmod.build(load(), shown.mode)
         if p.errors:
             raise CoreError("state_errors", "fix these first: " + "; ".join(e.message for e in p.errors))
-        if _steps(p) != _steps(pv["plan"]):
-            raise CoreError("stale_plan", "the agents' skills folders changed since the preview; preview again")
-        existed = f.is_file()
-        written = pv["enabled"] != pv["base"]
-        if written:
-            _write_enabled(pv["enabled"])
-        try:
-            rec = planmod.apply_locked(p)
-        except BaseException:
-            if written:
-                if existed:
-                    _write_enabled(pv["base"])
-                else:
-                    f.unlink()
-            raise
-    return {"changes": pv["changes"], "enabled_written": written, "file": str(f), "record": rec}
+        if _steps(p) != _steps(shown):
+            raise CoreError("stale_plan", "something changed since the plan was shown; review it again")
+        return planmod.apply_locked(p)
 
 
 # ---------------------------------------------------------------- profiles
@@ -365,10 +193,51 @@ def set_profile(name: str) -> dict:
     return {"profile": name, "previous": previous, "changed": previous != name, "file": str(f)}
 
 
+def set_in_profile(name: str, on: bool, profile: str | None = None) -> dict:
+    """Add a skill to a profile's file, or drop it (default: this machine's profile). The
+    profile is the only thing that decides which skills are on. Changes only that skill's
+    line; refuses to drop one that comes from a group line, since that would drop others."""
+    from nak.core import retire
+    st = load()
+    profile = profile or st.profile
+    _check_profile(st, profile)
+    if name not in st.skills:
+        if name in st.deprecated and on:
+            raise CoreError("deprecated_skill", f"'{name}' is deprecated; nak restore {name} first")
+        if name not in st.deprecated:
+            raise CoreError("unknown_skill", f"no skill named '{name}' (see nak list)")
+    f = statemod.profile_file(st.repo, profile)
+    problems = []
+    lines = [s for _, s in statemod.profile_skills(st.repo, profile, problems)]
+    if problems:
+        raise CoreError("profile_errors", "fix these first: " + "; ".join(p.message for p in problems))
+    via = [s for s in lines if statemod.is_group_ref(s) and name in statemod.expand(s, st.skills)]
+    out = {"skill": name, "on": on, "profile": profile, "file": f"profiles/{f.name}"}
+    if on == (name in lines or bool(via)):
+        return {**out, "changed": False}
+    if not on and via:
+        raise CoreError("in_group", f"'{name}' is in profile {profile} through the group {', '.join(via)}; "
+                                    f"edit {out['file']} to list the group's skills one by one")
+    if f.suffix == ".toml":
+        expect = [*lines, name] if on else [s for s in lines if s != name]
+        retire._edit_toml_skills(f, None if on else name, name if on else None, expect)
+    else:
+        raw = f.read_bytes().decode("utf-8")
+        nl = "\r\n" if "\r\n" in raw else "\n"
+        text = raw.splitlines()
+        if on:
+            text.append(name)
+        else:
+            text = [l for l in text if l.lstrip("\ufeff").split("#", 1)[0].strip() != name]
+        tmp = f.with_name(f".{f.name}.nak-tmp")
+        tmp.write_bytes("".join(l + nl for l in text).encode("utf-8"))
+        os.replace(tmp, f)
+    return {**out, "changed": True}
+
+
 def save_profile(name: str) -> dict:
-    """Save this machine's active set as profiles/<name>.txt in the repo (commit it to share
-    it). A profile is one list for every agent, so it holds every skill active for at least
-    one agent; skills on for only some agents are listed in `differs`. Never overwrites."""
+    """Copy this machine's profile's skills to a new profiles/<name>.txt (commit it to share
+    it). Never overwrites."""
     st = load()
     if not PROFILE_NAME.match(name) or name.endswith((".txt", ".toml")):
         raise CoreError("bad_profile_name", f"'{name}' isn't a profile name (letters, digits, - _ .)")
@@ -378,15 +247,12 @@ def save_profile(name: str) -> dict:
     if st.errors:
         raise CoreError("state_errors", "fix these first: " + "; ".join(e.message for e in st.errors))
     names = sorted({s.name for skills in st.active.values() for s in skills})
-    differs = sorted(n for n in names
-                     if not all(any(s.name == n for s in st.active[a])
-                                for a in st.agents if st.skills[n].available_to(a)))
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f".{f.name}.nak-tmp")
-    tmp.write_text(f"# saved by nak from profile '{st.profile}' plus this machine's changes\n"
+    tmp.write_text(f"# saved by nak from profile '{st.profile}'\n"
                    + "".join(n + "\n" for n in names), encoding="utf-8")
     os.replace(tmp, f)
-    return {"profile": name, "file": str(f), "skills": names, "differs": differs, "from": st.profile}
+    return {"profile": name, "file": str(f), "skills": names, "from": st.profile}
 
 
 # ---------------------------------------------------------------- history
@@ -906,28 +772,6 @@ def plugins() -> dict:
 CUSTOM = "custom"
 
 
-def _one_off(target: State, agent: str, with_: list[str], without: list[str]) -> State:
-    """target with skills added (with_) and removed (without) for one session."""
-    import dataclasses
-    for n in [*with_, *without]:
-        if n in target.deprecated:
-            raise CoreError("deprecated_skill", f"'{n}' is deprecated; nak restore {n} first")
-        if n not in target.skills:
-            raise CoreError("unknown_skill", f"no skill named '{n}' (see nak list)")
-    both = sorted(set(with_) & set(without))
-    if both:
-        raise CoreError("with_and_without", f"both --with and --without name {', '.join(both)}")
-    for n in with_:
-        if agent in target.agents and not target.skills[n].available_to(agent):
-            raise CoreError("wrong_agent", f"'{n}' is only for {target.skills[n].scope}")
-    if agent not in target.active:
-        return target                                   # session.build says unknown_agent
-    names = {s.name for s in target.active[agent]} | set(with_)
-    active = {**target.active,
-              agent: sorted((target.skills[n] for n in names - set(without)), key=lambda s: s.name)}
-    return dataclasses.replace(target, profile=CUSTOM, active=active)
-
-
 def author(topic: str, name: str | None = None, agent: str = "claude", brief: str | None = None,
            dry_run: bool = False) -> dict:
     """Start an agent in the kit repo to write something with the user (nak author): the
@@ -985,34 +829,43 @@ def session_contents(agent: str, profile: str | None = None) -> dict:
     return contents.read(now, s, Path.cwd())
 
 
-def run(agent: str, profile: str | None = None, extra: list[str] | None = None,
-        dry_run: bool = False, with_: list[str] | None = None, without: list[str] | None = None) -> dict:
+def _launch_file() -> Path:
+    return planmod.state_dir() / "last-launch.json"
+
+
+def last_launch() -> dict:
+    """{"agent", "profile"} of the last session nak run started here, or {}."""
+    try:
+        d = json.loads(_launch_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _remember_launch(agent: str, profile: str):
+    f = _launch_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"agent": agent, "profile": profile}) + "\n", encoding="utf-8")
+
+
+def run(agent: str, profile: str | None = None, extra: list[str] | None = None, dry_run: bool = False) -> dict:
     """Start an agent with a profile's skill set for that session only (nak/core/session.py).
-    with_ / without: a one-off set, the profile's (or the machine's) set plus / minus these
-    skills; the session is then shown as profile "custom". The agent's skills folder is
-    never touched. dry_run: work out the command, write nothing."""
+    The agent's skills folder is never touched. dry_run: work out the command, write nothing."""
     from nak.core import session as sessmod
     extra = list(extra or [])
-    with_, without = list(with_ or []), list(without or [])
     now = load()
     if profile is not None:
         _check_profile(now, profile)
-    base = profile or now.profile
-    target = load(profile=base)
-    fix = None
-    if with_ or without:                                # a broken profile is refused by session.build
-        target = _one_off(target, agent, with_, without)
-        fix = "Drop them from --with / --without"
-    s = sessmod.build(now, target, agent, fix=fix)
+    s = sessmod.build(now, load(profile=profile or now.profile), agent)
     a = now.agents[agent]
-    out = {**s.to_dict(), "base_profile": base, "with": with_, "without": without,
-           "command": sessmod.display(a, s, extra), "dry_run": dry_run, "exit_code": None}
+    out = {**s.to_dict(), "command": sessmod.display(a, s, extra), "dry_run": dry_run, "exit_code": None}
     if dry_run:
         return out
     cmd = sessmod.command(a, s, extra)
     sessmod.prepare(s, a, now.repo)
     with planmod.lock():
         out["pruned"] = [str(p) for p in sessmod.prune(agent, now.repo, keep=s.session_dir)]
+    _remember_launch(agent, s.profile)
     out["exit_code"] = subprocess.run(cmd).returncode      # the agent gets this terminal
     return out
 

@@ -104,13 +104,6 @@ def test_same_set_needs_no_flags(world, agent):
         assert d["keep"] == ["help", "kit-canary"]
 
 
-def test_enabled_file_applies_to_the_session_profile(world, fake_home):
-    (fake_home / ".config" / "nak").mkdir(parents=True)
-    (fake_home / ".config" / "nak" / "enabled").write_text("-kit-canary claude\n")
-    d = ops.run("claude", "same", dry_run=True)
-    assert d["remove"] == ["kit-canary"]
-
-
 def test_agent_only_skill_is_added_only_for_its_agent(world, fake_repo):
     add_skill(fake_repo, "agents/claude/cc-only")
     add_profile(fake_repo, "cc", "help", "kit-canary", "cc-only")
@@ -366,100 +359,6 @@ def test_cli_refusal_exits_1(nak, world, launched):
     assert code == 1 and "can't add skills" in err and launched == []
 
 
-# ---------------------------------------------------------------- one-off sets (--with / --without)
-
-def test_with_adds_to_the_machine_set(world, fake_home):
-    d = ops.run("claude", with_=["lib-skill"], dry_run=True)
-    assert d["profile"] == "custom" and d["base_profile"] == "default"
-    assert (d["add"], d["remove"], d["keep"]) == (["lib-skill"], [], ["help", "kit-canary"])
-    assert d["flags"] == ["--add-dir", d["session_dir"]]
-
-
-def test_without_removes_from_a_profile(world):
-    d = ops.run("codex", "narrow", without=["help"], dry_run=True)
-    assert d["base_profile"] == "narrow" and d["profile"] == "custom"
-    assert (d["add"], d["remove"]) == ([], ["help", "kit-canary"])
-
-
-def test_with_and_without_together(world):
-    d = ops.run("claude", "swap", with_=["help"], without=["lib-skill"], dry_run=True)
-    assert (d["add"], d["remove"], d["keep"]) == ([], ["kit-canary"], ["help"])
-
-
-def test_one_off_set_equal_to_a_profile_shares_its_folder(world):
-    a = ops.run("claude", "swap", dry_run=True)
-    b = ops.run("claude", with_=["lib-skill"], without=["help", "kit-canary"], dry_run=True)
-    assert a["session_dir"] == b["session_dir"] and a["flags"] == b["flags"]
-
-
-def test_without_a_skill_not_in_the_set_changes_nothing(world):
-    d = ops.run("claude", without=["lib-skill"], dry_run=True)
-    assert (d["add"], d["remove"], d["flags"]) == ([], [], [])
-
-
-def test_one_off_refusal_suggests_dropping_the_flag(world):
-    with pytest.raises(CoreError) as e:
-        ops.run("codex", with_=["lib-skill"], dry_run=True)
-    assert e.value.code == "session_unsupported" and "--with / --without" in e.value.message
-
-
-def test_with_agent_only_skill_for_another_agent(world, fake_repo):
-    add_skill(fake_repo, "agents/claude/cc-thing")
-    with pytest.raises(CoreError) as e:
-        ops.run("codex", with_=["cc-thing"], dry_run=True)
-    assert e.value.code == "wrong_agent"
-    assert ops.run("claude", with_=["cc-thing"], dry_run=True)["add"] == ["cc-thing"]
-
-
-@pytest.mark.parametrize("kw,code", [({"with_": ["nope"]}, "unknown_skill"),
-                                     ({"without": ["nope"]}, "unknown_skill"),
-                                     ({"with_": ["help"], "without": ["help"]}, "with_and_without")])
-def test_one_off_bad_names(world, kw, code):
-    with pytest.raises(CoreError) as e:
-        ops.run("claude", dry_run=True, **kw)
-    assert e.value.code == code
-
-
-def test_with_deprecated_is_refused(world, fake_repo):
-    d = fake_repo / "deprecated" / "core" / "old-skill"
-    d.mkdir(parents=True)
-    (d / "SKILL.md").write_text("---\nname: old-skill\ndescription: old.\n---\nBody.\n")
-    with pytest.raises(CoreError) as e:
-        ops.run("claude", with_=["old-skill"], dry_run=True)
-    assert e.value.code == "deprecated_skill"
-
-
-def test_one_off_on_a_broken_profile_is_refused(world, fake_repo):
-    add_profile(fake_repo, "broken", "missing")
-    with pytest.raises(CoreError) as e:
-        ops.run("claude", "broken", with_=["help"], dry_run=True)
-    assert e.value.code == "profile_errors"
-
-
-def test_one_off_run_starts_the_agent(world, fake_home, launched):
-    d = ops.run("claude", with_=["lib-skill"], extra=["-p", "x"])
-    assert (Path(d["session_dir"]) / ".claude" / "skills" / "lib-skill").exists()
-    assert launched[0][1:] == ["--add-dir", d["session_dir"], "-p", "x"]
-
-
-def test_cli_with_and_without(nak, world):
-    code, out, _ = nak("run", "claude", "--with", "lib-skill", "--without", "help,kit-canary", "--dry-run")
-    assert code == 0
-    assert out.splitlines()[0] == "claude with default --with lib-skill --without help,kit-canary: +lib-skill -help -kit-canary"
-
-
-def test_cli_with_repeats_and_commas(nak, world, fake_repo):
-    add_skill(fake_repo, "core/other")
-    code, out, _ = nak("run", "claude", "--with", "lib-skill,other", "--with", " ", "--dry-run", "--json")
-    assert json.loads(out)["data"]["with"] == ["lib-skill", "other"]
-
-
-def test_one_off_for_an_unknown_agent(world):
-    with pytest.raises(CoreError) as e:
-        ops.run("nobody", with_=["help"], dry_run=True)
-    assert e.value.code == "unknown_agent"
-
-
 # ---------------------------------------------------------------- tool limits (.toml profiles)
 
 def test_profile_tools_become_claude_tools_flag(fake_repo, nak):
@@ -485,3 +384,11 @@ def test_profile_without_tools_adds_no_flag(fake_repo, nak):
     (fake_repo / "profiles" / "lean.toml").write_text('skills = ["kit-canary"]\n')
     d = _json.loads(nak("run", "claude", "--profile", "lean", "--dry-run", "--json")[1])["data"]
     assert d["tools"] is None and "--tools" not in d["command"]
+
+
+def test_last_launch_is_remembered(world, launched):
+    assert ops.last_launch() == {}
+    ops.run("claude", "swap", dry_run=True)
+    assert ops.last_launch() == {}
+    ops.run("claude", "swap")
+    assert ops.last_launch() == {"agent": "claude", "profile": "swap"}

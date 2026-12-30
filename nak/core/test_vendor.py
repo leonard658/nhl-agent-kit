@@ -83,7 +83,7 @@ def test_add_vendors_locks_and_commits(repo, up, nak):
     assert git(repo, "log", "-1", "--format=%s") == f"vendor: add fx from {up.dir.as_posix()} at {up.sha[:12]}"
     assert git(repo, "show", "--name-only", "--format=", "HEAD").splitlines() == \
         ["skills.lock", "vendor/acme-skills/fx/SKILL.md", "vendor/acme-skills/fx/tests.yaml"]
-    assert "+Say FX-OK." in out and "not pushed" in out and "nak enable fx" in out
+    assert "+Say FX-OK." in out and "not pushed" in out and "add fx to profiles/" in out
     code, out, _ = nak("list", "--json")
     row = next(r for r in json.loads(out)["data"]["skills"] if r["name"] == "fx")
     assert row["status"] == "library" and row["source"] == "vendor"                   # not enabled by adding

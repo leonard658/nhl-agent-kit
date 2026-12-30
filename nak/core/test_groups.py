@@ -8,7 +8,7 @@ import pytest
 from nak.core import ops, retire
 from nak.core import state as statemod
 from nak.core.errors import CoreError
-from nak.core.test_state import add_skill, codes, names, write_enabled, write_profile
+from nak.core.test_state import add_skill, codes, names, write_profile
 
 
 @pytest.fixture
@@ -97,55 +97,6 @@ def test_group_with_only_deprecated_skills_is_fine(fake_repo):
     write_profile(fake_repo, "default", "kit-cat/")
     st = statemod.load()
     assert not st.errors and names(st.active["codex"]) == []
-
-
-def test_enabled_lines_with_groups_and_later_lines_win(cats, fake_home):
-    write_enabled(fake_home, "kit-cat/", "-kit-x")
-    assert names(statemod.load().active["codex"]) == ["kit-canary", "kit-y"]
-    write_enabled(fake_home, "kit-cat/ codex")
-    st = statemod.load()
-    assert "kit-x" in names(st.active["codex"]) and "kit-x" not in names(st.active["claude"])
-
-
-def test_enable_and_disable_a_group(cats, nak, fake_home):
-    code, out, err = nak("enable", "kit-cat/")
-    assert code == 0, out + err
-    assert "kit-cat/ is now on" in out
-    assert (fake_home / ".config" / "nak" / "enabled").read_text() == "kit-cat/\n"
-    st = statemod.load()
-    assert {"kit-x", "kit-y", "cc-kit-z"} <= set(names(st.active["claude"]))
-    assert "was already on" in nak("enable", "kit-cat/")[1]
-    assert nak("disable", "kit-cat/")[0] == 0
-    assert (fake_home / ".config" / "nak" / "enabled").read_text() == ""
-    assert names(statemod.load().active["claude"]) == ["kit-canary"]
-
-
-def test_enabling_a_group_replaces_lines_about_its_skills(cats, fake_home):
-    write_enabled(fake_home, "-kit-x", "kit-y codex")
-    d = ops.set_enabled("kit-cat/", True)
-    assert d["changed"] and d["skills"] == ["cc-kit-z", "kit-x", "kit-y"]
-    assert (fake_home / ".config" / "nak" / "enabled").read_text() == "kit-cat/\n"
-    write_enabled(fake_home, "-kit-x claude", "kit-y codex")
-    ops.set_enabled("kit-cat/", True, "claude")                     # one agent: only its lines go
-    assert (fake_home / ".config" / "nak" / "enabled").read_text() == "kit-y codex\nkit-cat/ claude\n"
-
-
-def test_disabling_a_group_in_the_profile_adds_a_minus_line(cats, fake_home):
-    write_profile(cats, "default", "kit-canary", "kit-cat/")
-    ops.set_enabled("kit-cat/kit-sub/", False, "codex")
-    assert (fake_home / ".config" / "nak" / "enabled").read_text() == "-kit-cat/kit-sub/ codex\n"
-    st = statemod.load()
-    assert "kit-y" not in names(st.active["codex"]) and "kit-y" in names(st.active["claude"])
-
-
-def test_enable_unknown_group(cats, nak):
-    out = json.loads(nak("enable", "kit-nope/", "--json")[1])
-    assert out["error"]["code"] == "unknown_group" and "kit-cat/" in out["error"]["message"]
-
-
-def test_tui_style_preview_with_a_group(cats):
-    p = ops.preview([ops.Change("kit-cat/", True)])
-    assert p["enabled"] == "kit-cat/\n" and not p["plan"].errors
 
 
 # ---------------------------------------------------------------- list and show

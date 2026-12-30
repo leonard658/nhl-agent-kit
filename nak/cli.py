@@ -269,28 +269,20 @@ def cmd_undo(args):
 
 def _toggle(args, on: bool):
     from nak.core import ops
-    given = [k for k in ("skill", "hook", "mcp") if getattr(args, k, None)]
+    if args.skill:
+        raise NakError("skills_in_profiles", f"skills are turned on by profiles: add or remove '{args.skill}' in "
+                                             "profiles/<name>.txt. This command is for --hook and --mcp", EXIT_USAGE)
+    given = [k for k in ("hook", "mcp") if getattr(args, k, None)]
     if len(given) != 1:
-        raise NakError("bad_usage", "name one skill, or one --hook or --mcp", EXIT_USAGE)
-    if given[0] != "skill":
-        if args.agent:
-            raise NakError("bad_usage", f"--agent is for skills; a {given[0]}'s agents are set in its yaml entry", EXIT_USAGE)
-        kind = given[0]
-        name = getattr(args, kind)
-        d = ops.set_entry_enabled(kind, name, on)
-        word = "on" if on else "off"
-        if d["changed"]:
-            text = f"{kind} {name} is now {word} in {d['file']}. Run nak plan, then nak apply, and commit {d['file']}."
-        else:
-            text = f"{kind} {name} was already {word}; nothing to change."
-        return Result(d, text)
-    d = ops.set_enabled(args.skill, on, args.agent)
-    where = f" for {args.agent}" if args.agent else ""
+        raise NakError("bad_usage", "name one --hook or one --mcp", EXIT_USAGE)
+    kind = given[0]
+    name = getattr(args, kind)
+    d = ops.set_entry_enabled(kind, name, on)
     word = "on" if on else "off"
     if d["changed"]:
-        text = f"{args.skill} is now {word}{where}. Run nak plan, then nak apply."
+        text = f"{kind} {name} is now {word} in {d['file']}. Run nak plan, then nak apply, and commit {d['file']}."
     else:
-        text = f"{args.skill} was already {word}{where}; nothing to change."
+        text = f"{kind} {name} was already {word}; nothing to change."
     return Result(d, text)
 
 
@@ -320,14 +312,12 @@ def cmd_profile(args):
 
 def _session_text(d) -> str:
     parts = [f"+{n}" for n in d["add"]] + [f"-{n}" for n in d["remove"]]
-    who = (f"{d['base_profile']} --with {','.join(d['with']) or '-'} --without {','.join(d['without']) or '-'}"
-           if d.get("profile") == "custom" else f"profile {d['profile']}")
-    return (f"{d['agent']} with {who}: "
+    return (f"{d['agent']} with profile {d['profile']}: "
             + (" ".join(parts) if parts else "same skills as every session"))
 
 
 def _names(values) -> list[str]:
-    """--with a,b --with c -> [a, b, c]"""
+    """--agents a,b --agents c -> [a, b, c]"""
     return [n.strip() for v in (values or []) for n in v.split(",") if n.strip()]
 
 
@@ -339,13 +329,12 @@ def cmd_run(args):
         d = ops.session_contents(args.agent, args.profile)
         return Result(d, report.contents_text(d))
     extra = args.agent_args             # argparse already dropped the first --; a second one is the agent's
-    sets = {"with_": _names(args.with_), "without": _names(args.without)}
     if not args.dry_run and not args.json:
-        d = ops.run(args.agent, args.profile, extra, dry_run=True, **sets)   # check first, say what happens
+        d = ops.run(args.agent, args.profile, extra, dry_run=True)   # check first, say what happens
         for w in d["warnings"]:
             print(f"warning: {w}", file=sys.stderr)
         print(f"nak run: {_session_text(d)}", file=sys.stderr)
-    d = ops.run(args.agent, args.profile, extra, dry_run=args.dry_run, **sets)
+    d = ops.run(args.agent, args.profile, extra, dry_run=args.dry_run)
     if args.dry_run:
         if not args.json:
             for w in d["warnings"]:
@@ -406,7 +395,7 @@ def _vendor_flow(args, c):
         if not _confirm(args, 1, f"Take {c.name} into vendor/ and commit?"):
             return Result({"candidate": c.to_dict(), "taken": False}, "Cancelled; nothing changed.")
         r = ops.vendor_take(c, force=getattr(args, "force", False))
-        hint = f"Not enabled; nak enable {c.name} turns it on." if c.kind == "add" else "nak apply relinks or recopies it."
+        hint = f"Not in a profile yet; add {c.name} to profiles/<name>.txt to turn it on." if c.kind == "add" else "nak apply relinks or recopies it."
         return Result({"candidate": c.to_dict(), "taken": True, **r},
                       f"{r['dest']} written, skills.lock updated; {r['commit_note']}. {hint}")
     finally:
@@ -481,7 +470,7 @@ def cmd_new(args):
     if args.kind == "skill":
         d = ops.new_skill(args.name, args.agent, args.description, args.group)
         steps = ["fill in SKILL.md (start with the description) and tests.yaml",
-                 f"nak test {d['name']}", f"nak enable {d['name']}, or leave it in the library for help",
+                 f"nak test {d['name']}", f"add {d['name']} to profiles/<name>.txt, or leave it in the library for help",
                  "nak plan, then nak apply", "commit it"]
         text = [f"created {d['path']}/ (SKILL.md, tests.yaml)"] + [f"  {i}. {t}" for i, t in enumerate(steps, 1)]
         return Result(d, "\n".join(text))
@@ -630,10 +619,9 @@ def _yes(p):
 
 
 def _toggle_args(p):
-    p.add_argument("skill", nargs="?", help="a skill, or a group ending in / (frontend/: every skill in it)")
-    p.add_argument("--agent", help="only this agent (skills)")
-    p.add_argument("--hook", metavar="NAME", help="a hooks.yaml entry instead of a skill")
-    p.add_argument("--mcp", metavar="NAME", help="an mcp.yaml server instead of a skill")
+    p.add_argument("skill", nargs="?", help=argparse.SUPPRESS)       # says where skills are turned on
+    p.add_argument("--hook", metavar="NAME", help="a hooks.yaml entry")
+    p.add_argument("--mcp", metavar="NAME", help="an mcp.yaml server")
 
 
 def _new_args(p):
@@ -687,16 +675,12 @@ COMMANDS = {
                     p.add_argument("skill", nargs="?", help="nak-author or skill-scout; none lists them"),
                     p.add_argument("topic", nargs="?", help="one of the skill's references, e.g. hook"))),
     "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
-    "enable":    ("Add a skill to the active set (or turn on a --hook / --mcp)", lambda p: _toggle_args(p)),
-    "disable":   ("Remove a skill from the active set (or turn off a --hook / --mcp)", lambda p: _toggle_args(p)),
+    "enable":    ("Turn on a --hook or --mcp entry", lambda p: _toggle_args(p)),
+    "disable":   ("Turn off a --hook or --mcp entry", lambda p: _toggle_args(p)),
     "profile":   ("Show profiles, or switch this machine's active set", lambda p: p.add_argument("name", nargs="?")),
     "run":       ("Launch an agent with a profile for one session", lambda p: (
                     p.add_argument("agent"),
                     p.add_argument("--profile", help="default: this machine's profile"),
-                    p.add_argument("--with", dest="with_", action="append", metavar="SKILLS",
-                                   help="also give the session these skills (comma-separated)"),
-                    p.add_argument("--without", action="append", metavar="SKILLS",
-                                   help="leave these skills out of the session (comma-separated)"),
                     p.add_argument("--dry-run", action="store_true", help="show the command; start nothing, write nothing"),
                     p.add_argument("--contents", action="store_true",
                                    help="list every skill and tool the session would have, as the agent reports it"),

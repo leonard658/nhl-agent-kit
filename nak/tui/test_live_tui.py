@@ -1,11 +1,11 @@
-"""Live proof for the TUI (opt-in: pytest -m live): a skill ticked in the TUI and applied
-with `a` reaches each real agent.
+"""Live proof for the TUI (opt-in: pytest -m live): a profile picked in the TUI and
+applied with `a`, `y` reaches each real agent.
 
 The TUI runs under Textual's Pilot with nak's home set to a temp project, so the apply
 lands in the agents' project-scope skill folders (as in nak/test_live_canary.py). Pilot
-ticks kit-library-probe for every agent and presses `a`; then the agent is asked for the
+switches to the kit-swap profile (only kit-library-probe) and applies; then the agent is asked for the
 probe check and must load the skill from its folder and print the marker. The control
-applies the same way without the tick: no load, no marker. nak's own config and state
+applies the default profile the same way: no load, no marker. nak's own config and state
 move out of the project before the agent runs, and the real home is never written.
 """
 import asyncio
@@ -23,7 +23,7 @@ from nak import liveproof                                          # noqa: E402
 from nak.conftest import REAL_HOME                                 # noqa: E402
 from nak.core import status as statusmod                           # noqa: E402
 from nak.test_live_canary import require_signed_in                 # noqa: E402
-from nak.tui.app import ALL, NakApp                                # noqa: E402
+from nak.tui.app import NakApp                                     # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SKILL = "kit-library-probe"
@@ -45,18 +45,19 @@ def apply_in_tui(project: Path, mode: str, tick: bool, monkeypatch) -> str:
         async with app.run_test(size=(160, 50)) as pilot:
             await pilot.pause()
             if tick:
-                t = app.query_one("#skills-table", DataTable)
-                t.focus()
-                t.cursor_coordinate = (t.get_row_index(SKILL), t.get_column_index(ALL))
-                await pilot.press("space")
-                assert app.pending == {(SKILL, None): True}
-            await pilot.press("a")
+                app.query_one("TabbedContent").active = "profiles"
+                await pilot.pause()
+                t = app.query_one("#profiles-table", DataTable)
+                t.cursor_coordinate = (t.get_row_index("kit-swap"), 0)
+                await pilot.press("enter")
+            await pilot.press("a", "y")
+            await pilot.pause()
             return str(app.query_one("#status", Static).render())
     return asyncio.run(go())
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("tick", [True, False], ids=["ticked", "control"])
+@pytest.mark.parametrize("tick", [True, False], ids=["picked", "control"])
 @pytest.mark.parametrize("agent", list(FOLDER))
 def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
     project = tmp_path / "project"
@@ -135,7 +136,7 @@ def test_tui_plugins_tab_installs_through_claude(tmp_path, real_env, monkeypatch
             app.query_one("TabbedContent").active = "plugins"
             await pilot.pause()
             before = claude_rows(app)
-            await pilot.press("a")
+            await pilot.press("a", "y")
             await pilot.pause()
             after = claude_rows(app)
             listed = skills()

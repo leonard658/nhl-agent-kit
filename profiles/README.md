@@ -22,18 +22,7 @@ frontend/          # every skill in core/frontend/ (and agents/<agent>/frontend/
 - `nak run <agent> --profile <name>` applies it to one session only, without touching the agent's folder: Claude Code can add and hide skills for a session, Codex can only hide them, Antigravity neither. When the agent can't, nak run refuses; it never switches globally instead. See the root README, "Profiles".
 - The chosen profile is stored per machine in `~/.config/nak/profile` (one name; missing means `default`). `nak undo` doesn't change it.
 - `default.txt` holds `help` (the library catalog), `kit` (the `/kit` command) and the `kit-canary` fixture. `kit-narrow.txt` and `kit-swap.txt` are test fixtures for `nak run` (one only hides a skill, the other adds one too); remove them with the other fixtures once the framework is done.
-- Machine-specific changes live in `~/.config/nak/enabled`, not here. They're applied on top of the profile, in order, later lines winning:
-
-  ```
-  # ~/.config/nak/enabled   (written by nak enable / nak disable)
-  extra-skill            # on for every agent
-  +cc-review claude      # on for Claude Code only (+ is optional)
-  -kit-canary codex      # off for Codex, even though the profile has it
-  frontend/react/        # a whole group on (nak enable frontend/react/)
-  -frontend/ codex       # a whole group off for Codex
-  ```
-
-  `nak enable <group>/` drops the lines about that group's skills (for the same agents) and writes one line for the group, so a later `nak enable` / `nak disable` of a single skill still wins over it.
+- The profile is the whole answer: nothing per machine is added on top. A machine that needs a different set gets its own profile. (`~/.config/nak/enabled`, from older versions, is ignored and can be deleted.)
 - A name that isn't a skill, or a `group/` that isn't a category folder, is an error and stops `nak plan` (a group whose skills are all deprecated is fine and adds nothing). A deprecated name is a warning and isn't linked. An agent-only skill (`agents/<agent>/`) is linked only into its own agent, whichever list names it.
 - `nak` reads only `.txt` and `.toml` files, so this README is ignored.
 

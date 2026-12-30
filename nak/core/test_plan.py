@@ -77,10 +77,8 @@ def add_skill(repo, rel, desc="Does a thing."):
     return d
 
 
-def write_enabled(home, *lines):
-    d = home / ".config" / "nak"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "enabled").write_text("\n".join(lines) + "\n")
+def write_default(repo, *lines):
+    (repo / "profiles" / "default.txt").write_text("".join(l + "\n" for l in lines))
 
 
 def make_foreign_link(kind, target, link):
@@ -157,8 +155,8 @@ def test_undo_with_nothing_applied(fake_repo, fake_home):
 
 def test_undo_is_a_stack(fake_repo, fake_home, mode):
     plan.apply(build(mode))                                   # 1: canary everywhere
-    write_enabled(fake_home, "-kit-canary codex")
-    plan.apply(build(mode))                                   # 2: removed from codex
+    write_default(fake_repo)
+    plan.apply(build(mode))                                   # 2: removed everywhere
     codex = skill_dirs(fake_home)["codex"] / "kit-canary"
     assert not os.path.lexists(codex)
     plan.undo()                                               # undo 2
@@ -180,7 +178,7 @@ def test_removing_a_link_never_touches_the_repo(fake_repo, fake_home, mode):
     src = fake_repo / "core" / "kit-canary"
     before = tree_hash(src), sorted(os.listdir(src))
     plan.apply(build(mode))
-    write_enabled(fake_home, "-kit-canary")
+    write_default(fake_repo)
     p = build(mode)
     assert [s.action for s in p.steps] == ["remove"] * 3
     plan.apply(p)
@@ -230,7 +228,7 @@ def test_unrelated_entries_are_never_removed(fake_repo, fake_home, mode, tmp_pat
     before = snapshot(claude)
 
     plan.apply(build(mode))
-    write_enabled(fake_home, "-kit-canary")
+    write_default(fake_repo)
     p = build(mode)
     assert {s.name for s in p.steps} == {"kit-canary"}
     plan.apply(p)
@@ -334,12 +332,16 @@ def test_junctions_default_to_allowed(fake_repo, fake_home):
 
 # ---------------------------------------------------------------- shared folders
 
-@pytest.mark.parametrize("off_for", ["codex", "antigravity"])
-def test_agents_sharing_a_folder_get_one_entry(fake_repo, fake_home, mode, off_for):
+@pytest.mark.parametrize("only", ["codex", "antigravity"])
+def test_agents_sharing_a_folder_get_one_entry(fake_repo, fake_home, mode, only):
+    from nak.core import lock
+    from nak.core.test_lock import add_vendor, entry
     t = (fake_repo / "targets.toml").read_text()
     t = t.replace('skills       = "~/.gemini/config/skills"', 'skills       = "~/.agents/skills"')
     (fake_repo / "targets.toml").write_text(t)
-    write_enabled(fake_home, f"-kit-canary {off_for}")        # the other agent still wants it
+    add_vendor(fake_repo, "acme", "scoped")
+    lock.write(fake_repo, {"scoped": entry("scoped", agents=[only])})     # only one of the two wants it
+    write_default(fake_repo, "scoped")
     p = build(mode)
     shared = [s for s in p.steps if s.folder == skill_dirs(fake_home.resolve())["codex"]]
     assert [(s.action, s.agents) for s in shared] == [("create", ("codex", "antigravity"))]

@@ -13,10 +13,10 @@ import pytest
 
 pytest.importorskip("textual")
 
-from textual.widgets import DataTable, Select, SelectionList, Static, TextArea   # noqa: E402
+from textual.widgets import DataTable, Select, Static, TextArea                  # noqa: E402
 
 from nak.core import ops, status                                                   # noqa: E402
-from nak.tui.app import ALL, AskScreen, NakApp, TextScreen                          # noqa: E402
+from nak.tui.app import AskScreen, ConfirmScreen, NakApp, TextScreen, plan_lines   # noqa: E402
 
 AGENTS = ("claude", "codex", "antigravity")
 
@@ -69,22 +69,34 @@ def cell(app, skill, col):
 
 
 def plan_text(app) -> str:
-    return str(app.query_one("#plan", Static).render())
+    """The plan `a` would show, plus the one line on screen."""
+    line = str(app.query_one("#plan", Static).render())
+    return "\n".join([line, *(plan_lines(app.plan) if app.plan else [])])
+
+
+async def apply(app, pilot):
+    """a, read the plan, y."""
+    await pilot.press("a")
+    assert isinstance(app.screen, ConfirmScreen)
+    await pilot.press("y")
+    await pilot.pause()
 
 
 def status_text(app) -> str:
     return str(app.query_one("#status", Static).render())
 
 
-async def goto(app, pilot, skill, col):
+async def goto(app, pilot, skill, col="on"):
+    app.query_one("TabbedContent").active = "skills"
+    await pilot.pause()
     t = table(app, "skills-table")
     t.focus()
     t.cursor_coordinate = (t.get_row_index(skill), t.get_column_index(col))
     await pilot.pause()
 
 
-def enabled(home):
-    return home / ".config" / "nak" / "enabled"
+def default(repo):
+    return repo / "profiles" / "default.txt"
 
 
 def linked(home, agent, name):
@@ -96,89 +108,75 @@ def linked(home, agent, name):
 
 @tui()
 async def check_start(app, pilot):
-    assert cell(app, "kit-canary", "claude") == "on" and cell(app, "lib-skill", "codex") == "off"
-    assert cell(app, "cc-only", "codex") == "-"
-    assert "nothing to apply" in plan_text(app)
+    assert app.query_one("TabbedContent").active == "launch" and app.focused.id == "launch-start"
+    assert cell(app, "kit-canary", "on") == "on" and cell(app, "lib-skill", "on") == "off"
+    assert cell(app, "cc-only", "agents") == "claude" and cell(app, "lib-skill", "agents") == "all"
+    assert plan_text(app) == "Everything is applied"
+    await pilot.press("a")
+    assert status_text(app) == "Nothing to apply."
 
 
-def test_starts_with_the_machine_state(world):
+def test_starts_on_launch_with_the_machine_state(world):
     check_start()
 
 
 @tui()
-async def toggle_all_then_apply(app, pilot, home):
-    await goto(app, pilot, "lib-skill", ALL)
+async def toggle_then_apply(app, pilot, home, repo):
+    await goto(app, pilot, "lib-skill")
     await pilot.press("space")
-    assert app.pending == {("lib-skill", None): True}
-    assert [cell(app, "lib-skill", a) for a in AGENTS] == ["on *"] * 3
-    assert "+ link   lib-skill → " in plan_text(app) and "1 pending change" in plan_text(app)
-    assert not enabled(home).exists() and not linked(home, "claude", "lib-skill")      # nothing written yet
+    assert default(repo).read_text() == "kit-canary\nlib-skill\n"
+    assert cell(app, "lib-skill", "on") == "on" and "in profiles/default.txt" in status_text(app)
+    assert plan_text(app).startswith("3 changes not applied") and "+ link   lib-skill → " in plan_text(app)
+    assert not linked(home, "claude", "lib-skill")                # the profile changed, the agents didn't
     await pilot.press("a")
-    assert enabled(home).read_text(encoding="utf-8") == "lib-skill\n"
+    assert isinstance(app.screen, ConfirmScreen)
+    assert "+ link   lib-skill → " in app.screen.query_one(TextArea).text
+    await pilot.press("n")
+    assert not linked(home, "claude", "lib-skill") and "Cancelled" in status_text(app)
+    await apply(app, pilot)
     assert all(linked(home, a, "lib-skill") for a in AGENTS)
-    assert app.pending == {} and "Applied: 3 steps" in status_text(app)
-    assert cell(app, "lib-skill", "claude") == "on"
+    assert "Applied: 3 steps" in status_text(app) and plan_text(app) == "Everything is applied"
 
 
-def test_toggle_all_agents_then_apply(world, fake_home):
-    toggle_all_then_apply(fake_home)
-
-
-@tui()
-async def toggle_one_then_discard(app, pilot, home):
-    await goto(app, pilot, "kit-canary", "codex")
-    await pilot.press("space")
-    assert cell(app, "kit-canary", "codex") == "off *" and cell(app, "kit-canary", "claude") == "on"
-    assert "- link   kit-canary → codex" in plan_text(app)
-    await pilot.press("escape")
-    assert app.pending == {} and cell(app, "kit-canary", "codex") == "on"
-    assert "nothing to apply" in plan_text(app) and "discarded" in status_text(app)
-    assert not enabled(home).exists() and linked(home, "codex", "kit-canary")
-
-
-def test_toggle_one_agent_then_discard(world, fake_home):
-    toggle_one_then_discard(fake_home)
+def test_space_edits_the_profile_and_a_applies_after_a_confirm(world, fake_home, fake_repo):
+    toggle_then_apply(fake_home, fake_repo)
 
 
 @tui()
-async def toggle_twice(app, pilot):
-    await goto(app, pilot, "lib-skill", "claude")
+async def toggle_twice(app, pilot, repo):
+    await goto(app, pilot, "lib-skill")
     await pilot.press("space", "space")
-    assert app.pending == {} and "0 pending changes" in plan_text(app)
+    assert default(repo).read_text() == "kit-canary\n" and plan_text(app) == "Everything is applied"
 
 
-def test_toggling_twice_leaves_nothing_pending(world):
-    toggle_twice()
+def test_space_again_reverts(world, fake_repo):
+    toggle_twice(fake_repo)
 
 
 @tui()
-async def all_on_then_one_off(app, pilot, home):
-    await goto(app, pilot, "lib-skill", ALL)
+async def from_group(app, pilot, repo):
+    await goto(app, pilot, "kit-grouped")
+    assert cell(app, "kit-grouped", "on") == "on"
     await pilot.press("space")
-    await goto(app, pilot, "lib-skill", "claude")
-    await pilot.press("space")
-    assert [cell(app, "lib-skill", a) for a in AGENTS] == ["off", "on *", "on *"]
+    assert "in_group" in status_text(app) and default(repo).read_text() == "kit-cat/\n"
+
+
+def test_a_skill_from_a_group_line_is_not_dropped(world, fake_repo):
+    add_skill(world, "core/kit-cat/kit-grouped")
+    default(fake_repo).write_text("kit-cat/\n")
+    from_group(fake_repo)
+
+
+@tui()
+async def broken(app, pilot, home):
+    assert "Can't apply" in plan_text(app) and "missing" in plan_text(app)
     await pilot.press("a")
-    assert [linked(home, a, "lib-skill") for a in AGENTS] == [False, True, True]
+    assert isinstance(app.screen, TextScreen) and "missing" in app.screen.query_one(TextArea).text
 
 
-def test_all_on_then_one_agent_off(world, fake_home):
-    all_on_then_one_off(fake_home)
-
-
-@tui()
-async def agent_only_cell(app, pilot):
-    await goto(app, pilot, "cc-only", "codex")
-    await pilot.press("space")
-    assert app.pending == {} and "only for claude" in status_text(app)
-    await goto(app, pilot, "cc-only", ALL)
-    await pilot.press("space")
-    assert app.pending == {("cc-only", None): True}
-    assert cell(app, "cc-only", "claude") == "on *" and cell(app, "cc-only", "codex") == "-"
-
-
-def test_agent_only_skill_cells(world):
-    agent_only_cell()
+def test_a_broken_profile_cannot_be_applied(world, fake_home):
+    default(world).write_text("missing\n")
+    broken(fake_home)
 
 
 @tui()
@@ -197,16 +195,14 @@ def test_enter_shows_skill_md(world):
 
 @tui()
 async def search(app, pilot):
-    await goto(app, pilot, "kit-canary", "codex")
-    await pilot.press("space")
     await pilot.press("slash", "l", "i", "b")
     t = table(app, "skills-table")
     assert [r.value for r in t.rows] == ["lib-skill"]
-    await pilot.press("escape")                                   # leaves the search box, keeps pending
-    assert app.focused is t and app.pending == {("kit-canary", "codex"): False}
+    await pilot.press("escape")                                   # leaves the search box
+    assert app.focused is t
 
 
-def test_search_filters_and_escape_keeps_pending(world):
+def test_search_filters_and_escape_leaves_it(world):
     search()
 
 
@@ -214,10 +210,9 @@ def test_search_filters_and_escape_keeps_pending(world):
 
 @tui(poll=0.05)
 async def refresh(app, pilot):
-    ops.set_enabled("lib-skill", True)                            # another terminal changes things
+    ops.set_in_profile("lib-skill", True)                         # another terminal changes things
     await pilot.pause(0.5)
-    assert cell(app, "lib-skill", "claude") == "on"
-    assert "+ link   lib-skill" in plan_text(app) and "0 pending changes" in plan_text(app)
+    assert cell(app, "lib-skill", "on") == "on" and "+ link   lib-skill" in plan_text(app)
 
 
 def test_refreshes_when_something_changes_outside(world):
@@ -226,15 +221,14 @@ def test_refreshes_when_something_changes_outside(world):
 
 @tui()
 async def stale(app, pilot, home):
-    await goto(app, pilot, "lib-skill", ALL)
-    await pilot.press("space")
-    ops.set_enabled("kit-canary", False, "claude")                # changed after the preview
-    await pilot.press("a")
-    assert "stale_changes" in status_text(app)
-    assert not linked(home, "claude", "lib-skill")
-    assert enabled(home).read_text(encoding="utf-8") == "-kit-canary claude\n"
-    assert app.pending == {("lib-skill", None): True}             # kept, so it can be applied again
-    await pilot.press("a")
+    await goto(app, pilot, "lib-skill")
+    await pilot.press("space", "a")
+    ops.set_in_profile("kit-canary", False)                       # changed while the plan is on screen
+    await pilot.press("y")
+    await pilot.pause()
+    assert "stale_plan" in status_text(app) and not linked(home, "claude", "lib-skill")
+    assert "- link   kit-canary" in plan_text(app)
+    await apply(app, pilot)
     assert linked(home, "claude", "lib-skill") and not linked(home, "claude", "kit-canary")
 
 
@@ -269,7 +263,7 @@ async def profiles(app, pilot, home, repo):
     assert (home / ".config" / "nak" / "profile").read_text() == "other\n"
     assert "Profile is now other (was default)" in status_text(app)
     assert "+ link   lib-skill" in plan_text(app) and "- link   kit-canary" in plan_text(app)
-    await pilot.press("a")
+    await apply(app, pilot)
     assert linked(home, "claude", "lib-skill") and not linked(home, "claude", "kit-canary")
     await pilot.press("s")
     assert isinstance(app.screen, AskScreen)
@@ -290,8 +284,9 @@ def test_profiles_tab_switch_apply_save(world, fake_home, fake_repo):
 
 @tui()
 async def history(app, pilot, home):
-    await goto(app, pilot, "lib-skill", "claude")
-    await pilot.press("space", "a")
+    await goto(app, pilot, "lib-skill")
+    await pilot.press("space")
+    await apply(app, pilot)
     t = table(app, "history-table")
     assert t.row_count == 2 and str(t.get_row_at(0)[4]) == "undo next"
     assert "lib-skill" in str(t.get_row_at(0)[2])
@@ -348,29 +343,32 @@ async def choose(app, pilot, agent, profile):
 @tui()
 async def launch_choices(app, pilot):
     await choose(app, pilot, "claude", "other")
-    sl = app.query_one("#launch-skills", SelectionList)
-    assert sorted(sl.selected) == ["lib-skill"]
-    names = lambda: [sl.get_option_at_index(i).value for i in range(sl.option_count)]
-    assert names() == ["cc-only", "kit-canary", "lib-skill"]
-    assert "claude with other: +lib-skill -kit-canary" in launch_info(app)
+    assert launch_info(app) == "Skills from other: lib-skill"
     assert not app.query_one("#launch-start").disabled
-    sl.select("kit-canary")
-    await pilot.pause()
-    assert "claude with custom set: +lib-skill" in launch_info(app) and "-kit-canary" not in launch_info(app)
     await choose(app, pilot, "codex", "other")
-    assert names() == ["kit-canary", "lib-skill"]                 # Claude-only skills aren't offered
     assert app.query_one("#launch-start").disabled
     assert "Can't start: Codex can't add skills" in launch_info(app)
     await choose(app, pilot, "codex", "default")
-    sl.deselect("kit-canary")
-    await pilot.pause()
-    assert not app.query_one("#launch-start").disabled and "codex with custom set: -kit-canary" in launch_info(app)
+    assert not app.query_one("#launch-start").disabled and launch_info(app) == "Skills from default: kit-canary"
     await choose(app, pilot, "antigravity", "other")
     assert app.query_one("#launch-start").disabled and "Can't start" in launch_info(app)
 
 
 def test_launch_tab_greys_out_what_an_agent_cant_do(world):
     launch_choices()
+
+
+@tui()
+async def launch_defaults(app, pilot, agent, profile):
+    assert (app.query_one("#launch-agent", Select).value, app.query_one("#launch-profile", Select).value) == (agent, profile)
+
+
+def test_launch_starts_from_the_last_session(world, fake_agents):
+    launch_defaults("claude", "default")
+    ops.run("claude", "other")
+    launch_defaults("claude", "other")
+    ops.run("codex", "default")
+    launch_defaults("codex", "default")
 
 
 @tui()
@@ -394,6 +392,7 @@ async def launch_run(app, pilot, record, home):
     assert (folder / ".claude" / "skills" / "lib-skill").exists()
     assert json.loads((folder / "settings.json").read_text()) == {"skillOverrides": {"kit-canary": "off"}}
     assert "claude exited with code 5" in status_text(app)
+    assert ops.last_launch() == {"agent": "claude", "profile": "other"}
     assert linked(home, "claude", "kit-canary") and not linked(home, "claude", "lib-skill")   # global set untouched
 
 
@@ -449,30 +448,16 @@ def test_bare_nak_opens_the_tui(nak, monkeypatch):
 
 
 @tui()
-async def partly_on(app, pilot, home):
-    await goto(app, pilot, "lib-skill", "codex")
-    await pilot.press("space", "a")
-    await goto(app, pilot, "lib-skill", ALL)
-    await pilot.press("space")                                   # on for one agent: all-agents turns it on
-    assert [cell(app, "lib-skill", a) for a in AGENTS] == ["on *", "on", "on *"]
-    await pilot.press("space")                                   # on for all: all-agents turns it off
-    assert [cell(app, "lib-skill", a) for a in AGENTS] == ["off", "off *", "off"]
-
-
-def test_all_agents_toggle_on_a_partly_on_skill(world, fake_home):
-    partly_on(fake_home)
-
-
-@tui()
 async def focus_and_mode(app, pilot, home):
-    assert app.focused is table(app, "skills-table")             # space works straight away in a terminal
     app.mode = "copy"
-    await goto(app, pilot, "lib-skill", "claude")
-    await pilot.press("space", "a")
+    await goto(app, pilot, "lib-skill")
+    assert app.focused is table(app, "skills-table")             # space works as soon as the tab opens
+    await pilot.press("space")
+    await apply(app, pilot)
     assert (home / ".claude" / "skills" / "lib-skill" / ".nak-copy").is_file()
 
 
-def test_starts_focused_on_skills_and_applies_in_its_mode(world, fake_home):
+def test_applies_in_its_link_mode(world, fake_home):
     focus_and_mode(fake_home)
 
 
@@ -507,3 +492,45 @@ async def groups_column(app, pilot):
 def test_skills_tab_shows_groups_and_search_matches_them(world):
     add_skill(world, "core/kit-cat/kit-grouped")
     groups_column()
+
+
+# ---------------------------------------------------------------- what the session would have
+
+def contents_shown(app) -> str:
+    return app.query_one("#launch-contents", TextArea).text
+
+
+@tui()
+async def launch_contents(app, pilot, asked):
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    assert contents_shown(app).startswith("Tools of claude with default (1)\n  Read")
+    await choose(app, pilot, "claude", "other")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    assert "Tools of claude with other" in contents_shown(app)
+    n = len(asked)
+    app.check_launch()
+    assert len(asked) == n                                        # the same choice isn't asked again
+    app._show_contents(("claude", "default", app.fp), "late answer")
+    assert "late answer" not in contents_shown(app)               # an answer for an earlier choice is dropped
+    await choose(app, pilot, "codex", "other")                    # refused: nothing to list
+    assert contents_shown(app) == "" and ("codex", "other") not in asked
+
+
+def test_launch_lists_what_the_session_would_have(world, no_real_contents):
+    launch_contents(no_real_contents)
+
+
+@tui()
+async def always_visible(app, pilot):
+    app.query_one("#launch-contents", TextArea).text = "line\n" * 200
+    for tab in ("launch", "skills", "context"):
+        app.query_one("TabbedContent").active = tab
+        await pilot.pause()
+        for w in ("#plan", "#status"):
+            assert app.screen.region.contains_region(app.query_one(w).region), (tab, w)
+
+
+def test_the_plan_line_stays_on_screen(world):
+    always_visible()

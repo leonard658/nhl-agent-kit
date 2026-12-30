@@ -34,5 +34,5 @@ Use the user's real wording, never the skill's name. Two or three of each.
 
 1. `nak audit <name>` if it has scripts or shell commands. Show the user every confirm finding.
 2. `nak test <name>` runs the prompts in each signed-in agent. It costs model calls; tell the user before running it. If a should-trigger case fails, sharpen the description, not the test.
-3. Decide with the user: always on (`nak enable <name>`, costs context in every session) or in the library, where `help` finds it on request (do nothing). Most skills belong in the library.
+3. Decide with the user: always on (add it to a profile, `profiles/<name>.txt`; costs context in every session) or in the library, where `help` finds it on request (do nothing). Most skills belong in the library.
 4. `nak plan`, show it, then `nak apply --yes` once the user agrees.

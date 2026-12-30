@@ -159,7 +159,7 @@ Skills flow one way. Downloads come into `vendor/` through a reviewed update. Th
 | `patches/` | me, through `nak patch` | `nak patch` | Reapplied after each update |
 | `deprecated/` | me | `nak deprecate` / `nak restore` | Never linked |
 | `profiles/` | me | me or `nak profile` | One skill name per line |
-| Per-machine state | me | `nak` | `~/.config/nak/profile` and `~/.config/nak/enabled`, not committed (format in `profiles/README.md`) |
+| Per-machine state | me | `nak` | `~/.config/nak/profile` (which profile this machine uses), not committed |
 
 ---
 
@@ -217,7 +217,7 @@ All three agents read the same `SKILL.md` format (the Agent Skills open standard
 - Agents that read the same folder (e.g. `~/.agents/skills`) share one link.
 - Links are flat. A skill in a category folder (`core/frontend/react/react-hooks/`) is linked by its name (`~/.claude/skills/react-hooks`); categories only organize the repo.
 
-**Categories.** Under `core/` and `agents/<agent>/`, a folder without a `SKILL.md` is a category and may hold skills or more categories. The path to a skill is its group (`frontend/react`). `nak list` shows it and takes `--group`; profiles, `nak enable` and `nak disable` take `frontend/` for every skill in that group and below. Details in `core/README.md`.
+**Categories.** Under `core/` and `agents/<agent>/`, a folder without a `SKILL.md` is a category and may hold skills or more categories. The path to a skill is its group (`frontend/react`). `nak list` shows it and takes `--group`; profiles take `frontend/` for every skill in that group and below. Details in `core/README.md`.
 
 **Writing skills:** `nak new skill <name> [--group <category>]` starts one: it checks the name against every skill, role and lock entry, writes `SKILL.md` and a `tests.yaml` template, and confirms the folder loads.
 
@@ -265,7 +265,7 @@ Lessons from the live proof (`nak/test_live_help.py`, all three agents):
 
 ### Profiles
 
-A profile is a named active set for the **main** session (`profiles/web.txt`, `profiles/data.txt`). Profiles are optional; `help` plus roles cover most needs.
+A profile is a named active set for the **main** session (`profiles/web.txt`, `profiles/data.txt`). **The profile is the only thing that decides which skills are on**: there is no per-machine list on top of it, so its name tells you what you get. To change the set, edit the file (or press `space` on the TUI's Skills tab). `help` plus roles cover the rest.
 
 A profile can also be `profiles/<name>.toml`, which holds what a session gets besides skills (MCP servers arrive with phase 8):
 
@@ -279,7 +279,7 @@ mcp    = ["context7"]                 # MCP servers from mcp.yaml (phase 8)
 
 - `nak profile` lists the profiles and marks this machine's. `nak profile web` checks the profile loads without errors, saves the choice in `~/.config/nak/profile` and prints the plan; `nak apply` applies it. `nak undo` reverts the links, not the choice.
 - `nak run <agent> --profile web [-- agent args]` starts one session with the profile's skills, without touching the agent's skills folder. It compares the profile with what nak has linked now, and adds or hides the difference for that session only. It never falls back to switching the global set; an agent that can't do what the profile needs refuses.
-- `nak run <agent> --with a,b --without c` gives one session a one-off set: the profile's (or this machine's) set plus and minus those skills. It's shown as profile `custom`; the same rules apply.
+- `nak run <agent> [--profile web] --contents` starts nothing and lists what that session would have: the profile's skills, your own skills outside the kit, and what the agent brings itself (built-in skills and tools, claude.ai account skills and connectors, MCP servers, subagents). The agent reports it (`nak/core/contents.py`): Claude Code through its startup event, stopped before any model call (session-start hooks do run), Codex through `codex debug prompt-input`. Antigravity can't say, so only the profile's skills are shown.
 
 | Agent | Add a skill for one session | Hide a linked skill for one session |
 | --- | --- | --- |
@@ -655,24 +655,24 @@ Rules: each capability comes from one place (`nak doctor` flags plugin skills th
 
 The main interface is a terminal UI built with Textual (the optional `nak[tui]` extra, pinned to the tested version; the CLI needs only the standard library). It runs the same on a laptop, a server over SSH and inside tmux.
 
-**Built so far (phase 3, a deliberately plain first iteration, plus authoring):** these tabs, all on `core.ops`. Each tab focuses its table when it opens.
+**Built so far (phase 3, deliberately plain, plus authoring):** these tabs, all on `core.ops`. It opens on Launch with the last agent and profile picked and Start focused, so daily use is: pick, `enter`. Each tab focuses its main widget when it opens.
 
 | Tab | Keys |
 | --- | --- |
 | Agents | installed / signed in (checked in the background), skills linked out of active |
-| Skills | skills × agents grid with each skill's group; `space` toggles the cell (the `all` column toggles every agent), `enter` shows `SKILL.md`, `/` searches names, groups and descriptions. Changed cells show `*`. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
+| Skills | every skill, its group, whether it's in this machine's profile and which agents can have it; `space` adds it to the profile's file or takes it out (a skill that comes from a `group/` line has to be edited by hand), `enter` shows `SKILL.md`, `/` searches names, groups and descriptions. On a downloaded skill: `p` patches it (edit the copy yourself, or with an agent through `nak author patch`), `P` saves the patch after showing its diff and audit, `f` forks it into `core/` after a confirm |
 | Roles | each role in `roles/`: which agents get it, its tools, model and skills, and whether it's applied; `enter` shows the role and the file each agent gets, with its tools marked enforced or not (Codex can't limit them) |
 | Hooks | `hooks.yaml` entries × agents (`on`, `off`, `-` = not for that agent); `space` turns one on or off in `hooks.yaml` straight away (space again reverts), `enter` shows its settings and script |
 | MCP | `mcp.yaml` servers × agents, the same keys |
 | Plugins | `plugins.toml` marketplaces and plugins per agent: `installed`, `pending` (the plan installs it; `a` applies), `blocked` (its CLI can't be kept out of the real home), `unknown`, or `extra` (installed, not declared; left alone); `enter` shows the install and uninstall commands |
 | Built-ins | `builtins.toml` per agent, each setting `applied` or `pending`; agents with no control show as not supported |
-| Profiles | `enter` switches this machine's profile, `s` saves the current set as a new profile |
+| Profiles | `enter` switches this machine's profile, `s` copies the current profile to a new one |
 | Updates | `nak outdated` in the background the first time it opens (`r` again); `enter` on a `behind` skill shows the diff, audit and (with `t` on) `nak test` of the new version, then takes it into `vendor/` and commits after a confirm. Nothing blocked by the audit can be taken; failing tests ask a second time (`--force`). `d` deprecates a skill gone upstream |
 | Deprecated | retired skills with date, replacement and reason; `u` restores one after a confirm. `d` on the Skills tab deprecates (asks why). Skills are never deleted |
 | History | the change journal; `u` undoes the newest apply |
-| Launch | pick an agent and a profile, tick or untick skills for a one-off set, then Start. What the agent can't do for one session greys Start out with the reason; Start hands the terminal to the agent and the TUI comes back when it exits |
+| Launch | pick an agent and a profile, then Start. The right side lists everything the session would have (`nak run --contents`, a few seconds). What the agent can't do for one session greys Start out with the reason; Start hands the terminal to the agent and the TUI comes back when it exits |
 
-`n` on any tab opens a form for a new skill, hook or MCP server: **Scaffold** runs `nak new`, **Draft with agent** hands the terminal to `nak author` and comes back when the agent exits. The plan panel at the bottom always shows what `a` would apply (pending toggles plus anything not yet applied, such as a profile switch or a hook turned on); `esc` discards pending skill toggles (hook and MCP toggles are already file edits); `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges, and the extras in the table below that the built tabs don't have yet (test results and fuzzy search on Skills, MCP sign-in status, profile compare, git log in History, token estimates in Context).
+`n` on any tab opens a form for a new skill, hook or MCP server: **Scaffold** runs `nak new`, **Draft with agent** hands the terminal to `nak author` and comes back when the agent exits. One line at the bottom says how many changes aren't applied to the agents yet; `a` shows the whole plan and `y` applies exactly that (it refuses if something changed meanwhile). Toggles are file edits in the repo, so `space` again reverts them; `r` refreshes; `q` quits. The TUI refreshes on its own when files change outside it. Not built yet: restart badges, and the extras in the table below that the built tabs don't have yet (test results and fuzzy search on Skills, MCP sign-in status, profile compare, git log in History, token estimates in Context).
 
 **Structure.** The CLI and the TUI are two front-ends on one Python core. Only the core touches disk or calls agents' own CLIs, so the two can't behave differently.
 
@@ -686,7 +686,7 @@ nak/
 └── tui/
 ```
 
-**Plan, then apply.** Toggles build a pending plan, shown before anything changes:
+**Plan, then apply.** `a` shows the plan before any agent's folder changes:
 
 ```
 + link   frontend-design → claude, codex
@@ -695,7 +695,7 @@ nak/
 + mcp    postgres        → codex   (restart Codex)
 ```
 
-`a` applies, `esc` discards. The CLI has the same flow as `nak plan` / `nak apply`.
+`y` applies, `n` cancels. The CLI has the same flow as `nak plan` / `nak apply`.
 
 **Safety rails:** a lock file so the CLI and TUI never write at once; a change journal with `nak undo`; live refresh when files change outside the TUI; restart badges on agents whose running session is out of date.
 
@@ -704,7 +704,7 @@ nak/
 | Tab | What it does |
 | --- | --- |
 | Agents | Each agent: installed, signed in or not (from its `auth` command in `targets.toml`), skills linked; sign-in is optional |
-| Skills | Skills × agents grid; toggle, preview `SKILL.md`, fuzzy search, test results |
+| Skills | Skills and whether the profile has them; toggle, preview `SKILL.md`, fuzzy search, test results |
 | Roles | Custom agents, which agents get them, their tools and skills |
 | Hooks | Hooks × agents, on/off, full commands |
 | MCP | Servers × agents, sign-in status, allowlists, restart badges |
@@ -739,9 +739,9 @@ nak/
 | `nak show <skill>` | Print a skill's `SKILL.md` |
 | `nak guide [<skill> [<topic>]]` | Print a skill nak ships (`nak/skills/`) or one of its topics; with no name, list them |
 | `nak agents` | Each agent: installed, signed in or not, skills linked / active, skills folder |
-| `nak enable` / `nak disable <skill \| group/> [--agent X]` | Change the active set (`frontend/`: every skill in that group and below). `--hook <name>` / `--mcp <name>` instead turn a `hooks.yaml` / `mcp.yaml` entry on or off (its `enabled` key, comments kept) |
+| `nak enable` / `nak disable --hook <name> \| --mcp <name>` | Turn a `hooks.yaml` / `mcp.yaml` entry on or off (its `enabled` key, comments kept). Skills are turned on by profiles |
 | `nak profile [<name>]` | List profiles, or switch this machine's (then `nak apply`) |
-| `nak run <agent> [--profile <name>] [--with a,b] [--without c] [--dry-run] [-- <agent args>]` | Launch an agent with a profile (plus / minus skills) for that session only; returns the agent's exit code. `--dry-run` prints the command |
+| `nak run <agent> [--profile <name>] [--dry-run \| --contents] [-- <agent args>]` | Launch an agent with a profile for that session only; returns the agent's exit code. `--dry-run` prints the command, `--contents` lists every skill and tool the session would have |
 | `nak add <repo> --skill <path> [--ref R] [--agents a,b] [--owner o] [--yes]` | Vendor a downloaded skill: fetch, audit, diff, then write it with a lock entry and commit (no push) |
 | `nak new skill <name> [--agent a] [--group g] [--description …]` | Scaffold `core/[<g>/]<name>/` (or `agents/<a>/[<g>/]<name>/`, whose name needs the agent's `prefix`) with `SKILL.md` and a `tests.yaml` template; checks the name is unused; commits nothing |
 | `nak new hook <name> --event E [--lang py\|sh] [--match agent=M] [--agents a,b] [--timeout N] [--about …]` | Scaffold `hooks/<name>.py\|.sh` from a template and add its `hooks.yaml` entry, **off**; prints the script's audit; commits nothing |

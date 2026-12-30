@@ -13,7 +13,7 @@ from nak.core import commands, lock, ops                                     # n
 from nak.core.test_mcp import PLUGINS, FakeCLI                                # noqa: E402
 from nak.core.test_vendor import GIT_ID, Upstream, git                        # noqa: E402
 from nak.tui.app import AskScreen, ConfirmScreen, DeprecatedTable, TextScreen  # noqa: E402
-from nak.tui.test_tui import goto, plan_text, status_text, table, tui, world  # noqa: E402,F401
+from nak.tui.test_tui import apply, goto, plan_text, status_text, table, tui, world  # noqa: E402,F401
 
 
 def rows(app, id_) -> list[tuple]:
@@ -56,7 +56,7 @@ async def roles_tab(app, pilot):
     assert "--- codex: pending; tools NOT enforced" in text and "can't limit a role's tools" in text
     await pilot.press("escape")
     assert "kit-reader" in plan_text(app)
-    await pilot.press("a")
+    await apply(app, pilot)
     assert rows(app, "roles-table")[0][5] == "applied"
 
 
@@ -84,7 +84,8 @@ async def plugins_tab(app, pilot, cli):
     text = screen_text(app)
     assert "the plan installs it" in text and "claude plugin install kit-plugin@kit-market" in text
     assert "claude plugin uninstall kit-plugin@kit-market" in text
-    await pilot.press("escape", "a")
+    await pilot.press("escape")
+    await apply(app, pilot)
     assert ["claude", "plugin", "install", "kit-plugin@kit-market"] in cli.calls
     assert not [c for c in cli.calls if c[0] == "agy"]
     got = {r[2]: r[3] for r in rows(app, "plugins-table")}
@@ -113,7 +114,7 @@ async def builtins_tab(app, pilot):
     assert ("claude", "code-review", "off", "pending") in got
     assert ("codex", "skill-installer", "off", "pending") in got
     assert ("antigravity", "-", "-", "not supported (no builtins key in targets.toml)") in got
-    await pilot.press("a")
+    await apply(app, pilot)
     got = rows(app, "builtins-table")
     assert ("claude", "code-review", "off", "applied") in got and ("codex", "skill-installer", "off", "applied") in got
 
@@ -292,7 +293,7 @@ def test_updates_tab_current_skill(vendored):
 async def deprecate_restore(app, pilot, home, repo):
     def linked():
         return (home / ".claude" / "skills" / "kit-canary").exists()
-    await goto(app, pilot, "kit-canary", "claude")
+    await goto(app, pilot, "kit-canary")
     await pilot.press("d")
     assert isinstance(app.screen, AskScreen)
     await pilot.press("escape")
@@ -300,7 +301,7 @@ async def deprecate_restore(app, pilot, home, repo):
     await pilot.press("d", *"old probe", "enter")
     assert not (repo / "core" / "kit-canary").exists() and (repo / "deprecated" / "core" / "kit-canary").is_dir()
     assert "- link   kit-canary" in plan_text(app)
-    await pilot.press("a")
+    await apply(app, pilot)
     assert not linked()
     await open_tab(app, pilot, "deprecated")
     [r] = rows(app, "deprecated-table")
@@ -313,7 +314,7 @@ async def deprecate_restore(app, pilot, home, repo):
     await pilot.press("y")
     assert (repo / "core" / "kit-canary").is_dir() and rows(app, "deprecated-table") == []
     assert "+ link   kit-canary" in plan_text(app)
-    await pilot.press("a")
+    await apply(app, pilot)
     assert linked()
 
 
@@ -338,6 +339,7 @@ def test_deprecated_tab_never_deletes(world, fake_repo):
 
 @tui()
 async def poll_with_dialog(app, pilot, repo):
+    await goto(app, pilot, "kit-canary")
     reloads = []
     real = app.reload
     app.reload = lambda: (reloads.append(1), real())[1]

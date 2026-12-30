@@ -269,7 +269,7 @@ def _usage_checks(st: State, out: list[Check], now: datetime | None = None):
     unused = [n for n in active if n not in last or last[n] < cutoff]
     if unused:
         out.append(Check("usage", "warn", f"active but not loaded for {UNUSED_DAYS} days: {', '.join(unused)} "
-                                          "(candidates for nak disable or nak deprecate)"))
+                                          "(candidates to drop from a profile, or nak deprecate)"))
     else:
         out.append(Check("usage", "ok", f"every active skill was loaded in the last {UNUSED_DAYS} days"))
 

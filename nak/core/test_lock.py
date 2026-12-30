@@ -116,17 +116,8 @@ def test_scope_applies_only_to_vendor_skills(fake_repo):
     assert all("kit-canary" in [s.name for s in st.active[a]] for a in st.agents)
 
 
-def test_enable_for_out_of_scope_agent_refused(fake_repo, nak):
+def test_library_names_the_scope(fake_repo, nak):
     add_vendor(fake_repo, "acme", "scoped")
     lock.write(fake_repo, {"scoped": entry("scoped", agents=["claude"])})
-    code, out, _ = nak("enable", "scoped", "--agent", "codex", "--json")
-    assert code == 1 and json.loads(out)["error"]["message"] == "'scoped' is only for claude"
     code, out, _ = nak("list", "--library")
     assert "scoped (claude only): Vendor skill scoped." in out.splitlines()
-
-
-def test_run_with_out_of_scope_skill_refused(fake_repo, nak):
-    add_vendor(fake_repo, "acme", "scoped")
-    lock.write(fake_repo, {"scoped": entry("scoped", agents=["claude"])})
-    code, out, _ = nak("run", "codex", "--with", "scoped", "--dry-run", "--json")
-    assert code == 1 and json.loads(out)["error"]["code"] == "wrong_agent"

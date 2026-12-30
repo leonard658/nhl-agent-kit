@@ -38,7 +38,7 @@ nak add <owner/repo or URL> --skill <folder path in that repo> [--ref <tag or co
 - Hidden-Unicode findings block it. Don't work around them; report them.
 - Only after the user says yes, run it again with `--yes`. It writes `vendor/<owner>/<skill>/` and `skills.lock`, then commits.
 - Use `--agents` when the skill only suits some agents. Prefer `--ref` with a tag when upstream has releases.
-- Adding doesn't turn the skill on. Ask whether to turn it on (`nak enable <skill>`, then `nak plan`, and `nak apply` once they've seen the plan) or leave it in the library, where `help` finds it.
+- Adding doesn't turn the skill on. Ask whether to turn it on (add it to a profile, `profiles/<name>.txt`, then `nak plan`, and `nak apply` once they've seen the plan) or leave it in the library, where `help` finds it.
 
 ## 4. Adapt
 

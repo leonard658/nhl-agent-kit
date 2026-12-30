@@ -46,7 +46,7 @@ core/
 - A folder with a `SKILL.md` is a skill, and nak looks no further inside it (its `scripts/` and `references/` are never categories). A folder without one is a category.
 - The path from `core/` to the skill is its **group**: `frontend` for `frontend-design`, `frontend/react` for `react-hooks`. `nak list`, `nak list --library` (`name [group]: …`), `nak show` and the TUI's Skills tab show it; `--group frontend` narrows `nak list` to a group and the groups below it.
 - Categories exist only in the repo. Agents' skill folders stay flat: `react-hooks` is linked as `~/.claude/skills/react-hooks`. That's why skill names stay unique across the whole repo, whatever folder they're in.
-- A profile or `nak enable` can name a whole group with a trailing slash: `frontend/` means every skill in `frontend/` and below, including ones added later (`profiles/README.md`).
+- A profile can name a whole group with a trailing slash: `frontend/` means every skill in `frontend/` and below, including ones added later (`profiles/README.md`).
 - Name categories like skills (lowercase, hyphens), and never the same as a skill. A category with no skill anywhere inside is warned about and ignored.
 - `nak new skill <name> --group frontend/react` and `nak fork <skill> --group frontend` put a skill straight into one. To move a skill between categories, move its folder (`git mv`); its name, profiles and links don't change.
 - `nak deprecate` keeps the path (`deprecated/core/frontend/react/react-hooks/`) and removes category folders it leaves empty; `nak restore` puts it back where it was.

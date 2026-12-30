@@ -9,7 +9,7 @@ from nak import __version__
 from nak.cli import COMMANDS, EXIT_NOT_BUILT
 
 # The minimum arguments each command needs to parse.
-ARGS = {"show": ["kit-canary"], "enable": ["kit-canary"], "disable": ["kit-canary"],
+ARGS = {"show": ["kit-canary"], "enable": ["--hook", "x"], "disable": ["--hook", "x"],
         "profile": ["default"], "run": ["claude", "--dry-run"], "add": ["./no-such-folder", "--skill", "x"],
         "update": ["kit-canary"], "audit": ["kit-canary"], "test": ["kit-canary", "--agent", "no-such-agent"],   # never starts a real agent
         "deprecate": ["kit-canary"], "doctor": ["--quick"], "restore": ["kit-canary"],

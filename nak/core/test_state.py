@@ -22,12 +22,6 @@ def write_profile(repo: Path, name: str, *lines: str):
     (repo / "profiles" / f"{name}.txt").write_text("\n".join(lines) + "\n")
 
 
-def write_enabled(home: Path, *lines: str):
-    d = home / ".config" / "nak"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "enabled").write_text("\n".join(lines) + "\n")
-
-
 def names(skills) -> list[str]:
     return [s.name for s in skills]
 
@@ -60,7 +54,8 @@ def test_nak_home_wins_over_the_os_home(fake_repo, tmp_path, monkeypatch):
     other.mkdir()
     monkeypatch.setenv("NAK_HOME", str(other))
     (other / ".config" / "nak").mkdir(parents=True)
-    (other / ".config" / "nak" / "enabled").write_text("-kit-canary codex\n")
+    (other / ".config" / "nak" / "profile").write_text("empty\n")
+    write_profile(fake_repo, "empty")
     st = state.load()
     assert st.home == other.resolve()
     assert st.agents["claude"].skills == other.resolve() / ".claude" / "skills"
@@ -279,48 +274,6 @@ def test_deprecated_skill_in_profile_is_a_warning_and_not_linked(fake_repo):
     assert names(st.active["claude"]) == ["kit-canary"]
 
 
-def test_enabled_file_adds_and_removes(fake_repo, fake_home):
-    add_skill(fake_repo, "core/extra")
-    add_skill(fake_repo, "core/claude-extra")
-    write_enabled(fake_home,
-                  "extra                # every agent",
-                  "+claude-extra claude",
-                  "-kit-canary codex")
-    st = state.load()
-    assert names(st.active["claude"]) == ["claude-extra", "extra", "kit-canary"]
-    assert names(st.active["codex"]) == ["extra"]
-    assert names(st.active["antigravity"]) == ["extra", "kit-canary"]
-    assert st.problems == []
-
-
-def test_enabled_file_later_lines_win(fake_repo, fake_home):
-    write_enabled(fake_home, "-kit-canary", "kit-canary antigravity")
-    st = state.load()
-    assert names(st.active["claude"]) == []
-    assert names(st.active["antigravity"]) == ["kit-canary"]
-
-
-@pytest.mark.parametrize("line, code", [
-    ("no-such-skill", "unknown_skill"),
-    ("kit-canary gemini", "unknown_agent"),
-    ("kit-canary claude extra", "bad_enabled_line"),
-    ("-", "bad_enabled_line"),
-])
-def test_bad_enabled_lines_are_errors(fake_repo, fake_home, line, code):
-    write_enabled(fake_home, line)
-    st = state.load()
-    assert code in codes(st, "error")
-    assert names(st.active["claude"]) == ["kit-canary"]      # the profile still applies
-
-
-def test_enabling_an_agent_only_skill_for_another_agent_warns(fake_repo, fake_home):
-    add_skill(fake_repo, "agents/claude/cc-only")
-    write_enabled(fake_home, "cc-only codex")
-    st = state.load()
-    assert "wrong_agent" in codes(st, "warning")
-    assert "cc-only" not in names(st.active["codex"])
-
-
 # ---------------------------------------------------------------- safety
 
 def _tree(*roots: Path) -> str:
@@ -339,7 +292,7 @@ def _tree(*roots: Path) -> str:
 
 def test_load_never_writes(fake_repo, fake_home):
     add_skill(fake_repo, "agents/claude/cc-only")
-    write_enabled(fake_home, "cc-only claude")
+    write_profile(fake_repo, "default", "kit-canary", "cc-only")
     before = _tree(fake_repo, fake_home)
     state.load()
     assert _tree(fake_repo, fake_home) == before

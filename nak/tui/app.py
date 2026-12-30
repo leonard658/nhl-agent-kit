@@ -1,15 +1,16 @@
-"""The nak TUI: Agents, Skills, Roles, Hooks, MCP, Plugins, Built-ins, Profiles, Updates,
-Deprecated, History, Context and Launch tabs on nak.core.ops.
+"""The nak TUI: Launch, Agents, Skills, Roles, Hooks, MCP, Plugins, Built-ins, Profiles,
+Updates, Deprecated, History and Context tabs on nak.core.ops.
 
-First iteration, kept plain on purpose (stock widgets, default theme). Everything it
-changes goes through ops: skill toggles become pending changes (ops.preview) that `a`
-applies (ops.apply_changes) and `esc` discards; the plan panel at the bottom always shows
-what `a` would do. It refreshes when ops.fingerprint() changes. Hook and MCP toggles edit
-hooks.yaml / mcp.yaml straight away (as `nak enable --hook`), then show in the plan.
-`n` scaffolds a new skill, hook or MCP server, or hands the terminal to an agent to
-write it (nak author); `p` / `P` / `f` patch and fork a downloaded skill. Roles, Plugins and
-Built-ins are read-only views; Updates takes a new vendor version after its diff, audit and
-tests; Deprecated restores (`d` on Skills deprecates). Nothing here deletes a skill.
+Kept plain on purpose (stock widgets, default theme). It opens on Launch: pick an agent and
+a profile, Start. A profile is the only thing that decides which skills are on, so space on
+the Skills tab edits this machine's profile file. Hook and MCP toggles edit hooks.yaml /
+mcp.yaml. Nothing reaches an agent's folder until `a` shows the plan and `y` applies it
+(ops.apply_shown); the line at the bottom says when something is waiting. It refreshes when
+ops.fingerprint() changes. `n` scaffolds a new skill, hook or MCP server, or hands the
+terminal to an agent to write it (nak author); `p` / `P` / `f` patch and fork a downloaded
+skill. Roles, Plugins and Built-ins are read-only views; Updates takes a new vendor version
+after its diff, audit and tests; Deprecated restores (`d` on Skills deprecates). Nothing here
+deletes a skill.
 """
 from __future__ import annotations
 
@@ -22,14 +23,12 @@ from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import (Button, DataTable, Footer, Header, Input, Label, Select,
-                             SelectionList, Static, TabbedContent, TabPane, TextArea)
+                             Static, TabbedContent, TabPane, TextArea)
 
 from nak.core import ops, report
 from nak.core.errors import CoreError
-from nak.core.ops import Change
 
 POLL_SECONDS = 2.0
-ALL = "__all__"                       # the Skills table's "every agent" column key
 
 
 def plan_lines(plan) -> list[str]:
@@ -183,7 +182,7 @@ class NewScreen(ModalScreen[dict | None]):
 # ---------------------------------------------------------------- tables with their own keys
 
 class SkillsTable(DataTable):
-    BINDINGS = [Binding("space", "app.toggle", "Toggle"), Binding("enter", "app.show_skill", "Show SKILL.md"),
+    BINDINGS = [Binding("space", "app.toggle", "In / out of profile"), Binding("enter", "app.show_skill", "Show SKILL.md"),
                 Binding("p", "app.patch", "Patch (vendor)"), Binding("P", "app.patch_save", "Save patch"),
                 Binding("f", "app.fork", "Fork (vendor)"), Binding("d", "app.deprecate_skill", "Deprecate")]
 
@@ -195,7 +194,7 @@ class EntriesTable(DataTable):
 
 class ProfilesTable(DataTable):
     BINDINGS = [Binding("enter", "app.switch_profile", "Switch to"),
-                Binding("s", "app.save_profile", "Save current set")]
+                Binding("s", "app.save_profile", "Copy current to new")]
 
 
 class HistoryTable(DataTable):
@@ -225,19 +224,20 @@ class DeprecatedTable(DataTable):
 class NakApp(App):
     TITLE = "nak"
     CSS = """
-    #plan { height: auto; max-height: 12; border: round $primary; padding: 0 1; }
+    TabbedContent { height: 1fr; }
+    #plan { height: 1; padding: 0 1; }
     #status { height: 1; padding: 0 1; }
     #filter { margin: 0 0 1 0; }
     #text-box, #ask-box, #new-box { width: 90%; height: 80%; border: thick $primary; background: $surface; padding: 1; }
     #ask-box, #new-box { height: auto; }
     .buttons { height: auto; }
     #launch-left { width: 40; }
-    #launch-skills { height: 1fr; }
     #launch-info { height: auto; padding: 1 0; }
+    #launch-contents { height: 1fr; }
     """
     BINDINGS = [
-        Binding("a", "apply", "Apply plan"),
-        Binding("escape", "discard", "Discard pending"),
+        Binding("a", "apply", "Review and apply"),
+        Binding("escape", "leave_search", "Leave search", show=False),
         Binding("slash", "search", "Search skills"),
         Binding("n", "new", "New skill / hook / MCP"),
         Binding("r", "refresh", "Refresh"),
@@ -246,14 +246,16 @@ class NakApp(App):
 
     def __init__(self, poll: float | None = POLL_SECONDS, mode: str = "auto"):
         super().__init__()
-        self.pending: dict[tuple[str, str | None], bool] = {}   # (skill, agent or None) -> on
-        self.preview: dict | None = None
+        self.plan = None                       # what `a` would apply; None if it can't be worked out
         self.filter = ""
         self.fp = ""
         self.poll = poll
         self.mode = mode                       # link mode for applies, as nak apply --mode
         self.hand_over = self.suspend          # tests replace it (headless can't suspend)
         self.last_launch: dict | None = None
+        self.search_opens = False              # / is opening the Skills tab
+        self.contents_for: tuple | None = None # (agent, profile, fingerprint) the Launch list is for
+        self.launch_ready = False              # the Launch choices were filled once
         self.outdated_rows: list[dict] | None = None   # None: not checked yet (it fetches upstream)
         self.update_tests = False              # run nak test on an update's new version (starts real agents)
 
@@ -261,7 +263,18 @@ class NakApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with TabbedContent(initial="skills"):
+        with TabbedContent(initial="launch"):
+            with TabPane("Launch", id="launch"):
+                with Horizontal():
+                    with Vertical(id="launch-left"):
+                        agents, profiles = self._launch_options()
+                        yield Label("Agent")
+                        yield Select([(x, x) for x in agents], id="launch-agent", allow_blank=not agents)
+                        yield Label("Profile")
+                        yield Select([(x, x) for x in profiles], id="launch-profile", allow_blank=not profiles)
+                        yield Static("", id="launch-info", markup=False)
+                        yield Button("Start", id="launch-start", variant="primary")
+                    yield TextArea("", read_only=True, id="launch-contents")
             with TabPane("Agents", id="agents"):
                 yield DataTable(id="agents-table", cursor_type="row")
             with TabPane("Skills", id="skills"):
@@ -287,17 +300,6 @@ class NakApp(App):
                 yield HistoryTable(id="history-table", cursor_type="row")
             with TabPane("Context", id="context"):
                 yield DataTable(id="context-table", cursor_type="row")
-            with TabPane("Launch", id="launch"):
-                with Horizontal():
-                    with Vertical(id="launch-left"):
-                        agents, profiles = self._launch_options()
-                        yield Label("Agent")
-                        yield Select([(x, x) for x in agents], id="launch-agent", allow_blank=not agents)
-                        yield Label("Profile")
-                        yield Select([(x, x) for x in profiles], id="launch-profile", allow_blank=not profiles)
-                        yield Static("", id="launch-info", markup=False)
-                        yield Button("Start", id="launch-start", variant="primary")
-                    yield SelectionList(id="launch-skills")
         yield Static("", id="plan", markup=False)
         yield Static("", id="status", markup=False)
         yield Footer()
@@ -340,9 +342,6 @@ class NakApp(App):
     def fail(self, e: CoreError):
         self.say(f"[{e.code}] {e.message}")
 
-    def changes(self) -> list[Change]:
-        return [Change(s, on, a) for (s, a), on in self.pending.items()]
-
     def check_changes(self):
         if len(self.screen_stack) > 1:                      # a dialog is open; check after it closes
             return
@@ -356,14 +355,14 @@ class NakApp(App):
     # ---- loading
 
     def reload(self):
-        """Re-read everything from ops (keeps pending changes)."""
+        """Re-read everything from ops."""
         self.fp = ops.fingerprint()
         try:
             self.state = ops.load()
         except CoreError as e:
             self.fail(e)
             return
-        self.refresh_preview()
+        self.refresh_plan()
         self.fill_skills()
         self.fill_profiles()
         self.fill_history()
@@ -388,51 +387,39 @@ class NakApp(App):
         for r in rows:
             t.add_row(r["agent"], r["kind"], r["name"], r["source"])
 
-    def refresh_preview(self):
-        plan = self.query_one("#plan", Static)
+    def refresh_plan(self):
+        """One line: what's waiting. `a` shows the whole plan."""
+        line = self.query_one("#plan", Static)
         try:
-            self.preview = ops.preview(self.changes(), self.mode)
+            self.plan = ops.make_plan(self.mode)[1]
         except CoreError as e:
-            self.preview = None
-            plan.update(f"Pending changes can't be previewed: [{e.code}] {e.message}")
+            self.plan = None
+            line.update(f"Can't work out the plan: [{e.code}] {e.message}")
             return
-        p = self.preview["plan"]
-        lines = plan_lines(p)
-        errs = [f"error: {e.message}" for e in p.errors]
-        head = f"Plan ({len(self.pending)} pending change{'s' if len(self.pending) != 1 else ''})"
-        if errs:
-            plan.update("\n".join([head + ": can't apply"] + errs))
-        elif lines:
-            plan.update("\n".join([head + ": a applies, esc discards"] + lines))
+        p, n = self.plan, self.plan.count
+        if p.errors:
+            line.update(f"Can't apply: {p.errors[0].message}" + (" (a shows all)" if len(p.errors) > 1 else ""))
+        elif n:
+            line.update(f"{n} change{'s' if n != 1 else ''} not applied to your agents: a reviews")
         else:
-            plan.update(head + ": nothing to apply")
-        self.pending_state = ops.load(enabled=self.preview["enabled"])
+            line.update("Everything is applied" + (" (a shows what was skipped)" if plan_lines(p) else ""))
 
     def fill_skills(self):
         t = self.query_one("#skills-table", DataTable)
         row = t.cursor_coordinate
         t.clear(columns=True)
         st = self.state
-        t.add_column("skill", key="skill")
-        t.add_column("group", key="group")
-        t.add_column("all", key=ALL)
-        for a in st.agents:
-            t.add_column(a, key=a)
-        t.add_column("description", key="description")
-        now = {a: {s.name for s in st.active[a]} for a in st.agents}
-        then = {a: {s.name for s in self.pending_state.active[a]} for a in st.agents} if self.preview else now
+        for label, key in (("skill", "skill"), ("group", "group"), (f"in {st.profile}", "on"),
+                           ("agents", "agents"), ("description", "description")):
+            t.add_column(label, key=key)
+        on = {s.name for skills in st.active.values() for s in skills}
         for name in sorted(st.skills):
             s = st.skills[name]
             if self.filter and self.filter.lower() not in f"{name} {s.group or ''} {s.description}".lower():
                 continue
-            cells = []
-            for a in st.agents:
-                if not s.available_to(a):
-                    cells.append("-")
-                    continue
-                cur, new = name in now[a], name in then[a]
-                cells.append(("on" if new else "off") + (" *" if cur != new else ""))
-            t.add_row(name, s.group or "", "", *cells, s.description[:60], key=name)
+            agents = [a for a in st.agents if s.available_to(a)]
+            t.add_row(name, s.group or "", "on" if name in on else "off",
+                      "all" if len(agents) == len(st.agents) else ", ".join(agents), s.description[:60], key=name)
         if t.row_count:
             t.cursor_coordinate = (min(row.row, t.row_count - 1), row.column)
 
@@ -468,13 +455,15 @@ class NakApp(App):
     FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
              "profiles": "#profiles-table", "roles": "#roles-table", "plugins": "#plugins-table",
              "builtins": "#builtins-table", "updates": "#updates-table", "deprecated": "#deprecated-table",
-             "history": "#history-table", "context": "#context-table", "launch": "#launch-agent"}
+             "history": "#history-table", "context": "#context-table", "launch": "#launch-start"}
 
     @on(TabbedContent.TabActivated)
     def _tab_opened(self, event: TabbedContent.TabActivated):
         """Each tab's keys work as soon as it opens: focus its main widget. Updates checks
         upstream the first time it opens (r checks again)."""
         target = self.FOCUS.get(event.pane.id)
+        if event.pane.id == "skills" and self.search_opens:
+            target, self.search_opens = "#filter", False
         if target:
             self.query_one(target).focus()
         if event.pane.id == "updates" and self.outdated_rows is None:
@@ -634,7 +623,7 @@ class NakApp(App):
                 return
             finally:
                 c.discard()
-            self.say(f"{r['dest']} written, skills.lock updated; {r['commit_note']}. The plan relinks it; a applies.")
+            self.say(f"{r['dest']} written, skills.lock updated; {r['commit_note']}. a reviews and applies it.")
             self.reload()
             self.load_outdated()
 
@@ -694,7 +683,7 @@ class NakApp(App):
             except CoreError as e:
                 self.fail(e)
                 return
-            self.say(f"Moved {d['from']} to {d['to']}. The plan unlinks it; a applies. Commit the change.")
+            self.say(f"Moved {d['from']} to {d['to']}. a reviews and applies it. Commit the change.")
             self.reload()
         self.push_screen(AskScreen(f"Deprecate {name}: why? (goes in DEPRECATED.md; esc cancels)"), done)
 
@@ -714,12 +703,12 @@ class NakApp(App):
                 self.fail(e)
                 return
             back = f" and back in {', '.join(d['profiles'])}" if d["profiles"] else ""
-            self.say(f"{name} is back at {d['to']}{back}. The plan relinks it; a applies. Commit the change.")
+            self.say(f"{name} is back at {d['to']}{back}. a reviews and applies it. Commit the change.")
             self.reload()
         self.push_screen(ConfirmScreen(f"restore {name}", f"{name} moves from deprecated/ back to where it was.",
                                        f"Restore {name}?"), done)
 
-    # ---- skills: pending toggles
+    # ---- skills
 
     def _cell(self):
         t = self.query_one("#skills-table", DataTable)
@@ -729,73 +718,57 @@ class NakApp(App):
         return row_key.value, col_key.value
 
     def action_toggle(self):
-        name, col = self._cell()
+        """Put the skill in this machine's profile file, or take it out."""
+        name, _ = self._cell()
         if name is None:
             return
-        s = self.state.skills[name]
-        agents = [a for a in self.state.agents if s.available_to(a)]
-        if col not in (ALL, *self.state.agents):
-            col = ALL
-        if col != ALL and col not in agents:
-            self.say(f"{name} is only for {s.scope}")
-            return
-        cur = self.pending_state if self.preview else self.state
-        on_for = [a for a in agents if any(x.name == name for x in cur.active[a])]
-        if col == ALL:
-            on = len(on_for) < len(agents)                 # any off -> all on; all on -> all off
-            for a in agents:
-                self.pending.pop((name, a), None)
-            key = (name, None)
-        else:
-            on = col not in on_for
-            key = (name, col)
-            if (name, None) in self.pending:               # split "all agents" into one per agent first,
-                every = self.pending.pop((name, None))     # so each entry can be judged on its own
-                for a in agents:
-                    self.pending[(name, a)] = every
-        self.pending.pop(key, None)
-        self.pending[key] = on
-        self._prune_pending()
-        self.refresh_preview()
-        self.fill_skills()
-
-    def _prune_pending(self):
-        """Drop pending changes that ask for what's already so (toggled twice), so the
-        count stays honest."""
-        def already(name, agent, on):
-            s = self.state.skills.get(name)
-            agents = [agent] if agent else [a for a in self.state.agents if s and s.available_to(a)]
-            return all(any(x.name == name for x in self.state.active[a]) == on for a in agents)
-        self.pending = {k: on for k, on in self.pending.items() if not already(k[0], k[1], on)}
-
-    def action_discard(self):
-        if isinstance(self.focused, Input):
-            self.query_one("#skills-table").focus()
-            return
-        if self.pending:
-            self.pending.clear()
-            self.say("Pending changes discarded.")
-            self.refresh_preview()
-            self.fill_skills()
-
-    def action_apply(self):
-        if self.preview is None:
-            self.say("Nothing to apply: the pending changes can't be previewed.")
-            return
-        if self.preview["plan"].empty and self.preview["enabled"] == self.preview["base"]:
-            self.say("Nothing to apply.")
-            return
+        on = not any(s.name == name for skills in self.state.active.values() for s in skills)
         try:
-            out = ops.apply_changes(self.preview)
+            d = ops.set_in_profile(name, on)
         except CoreError as e:
             self.fail(e)
-            self.reload()
             return
-        n = len(out["record"].get("steps", []))
-        self.pending.clear()
-        self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it).")
         self.reload()
-        self.load_agents()
+        self.say(f"{name} is now {'in' if on else 'out of'} {d['file']} (space again reverts). Commit it to share it.")
+
+    def action_leave_search(self):
+        if isinstance(self.focused, Input):
+            self.query_one("#skills-table").focus()
+
+    def action_apply(self):
+        """Show the plan; y applies exactly what was shown."""
+        plan = self.plan
+        if plan is None:
+            self.say("Nothing to apply: the plan can't be worked out.")
+            return
+        lines = plan_lines(plan)
+        if plan.errors:
+            self.push_screen(TextScreen("Can't apply: fix these first", "\n".join(e.message for e in plan.errors)))
+            return
+        if not plan.count:
+            if lines:
+                self.push_screen(TextScreen("Nothing to apply; skipped:", "\n".join(lines)))
+            else:
+                self.say("Nothing to apply.")
+            return
+
+        def done(yes):
+            if not yes:
+                self.say("Cancelled; nothing changed.")
+                return
+            try:
+                rec = ops.apply_shown(plan)
+            except CoreError as e:
+                self.fail(e)
+                self.reload()
+                return
+            n = len(rec.get("steps", []))
+            self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it).")
+            self.reload()
+            self.load_agents()
+        n = plan.count
+        self.push_screen(ConfirmScreen(f"{n} change{'s' if n != 1 else ''} to your agents' folders",
+                                       "\n".join(lines), "Apply?"), done)
 
     def action_show_skill(self):
         name, _ = self._cell()
@@ -809,7 +782,9 @@ class NakApp(App):
         self.push_screen(TextScreen(f"{name}  ({d['path']}/SKILL.md)", d["text"]))
 
     def action_search(self):
-        self.query_one(TabbedContent).active = "skills"
+        tabs = self.query_one(TabbedContent)
+        self.search_opens = tabs.active != "skills"         # else opening the tab would focus its table
+        tabs.active = "skills"
         self.query_one("#filter", Input).focus()
 
     @on(Input.Changed, "#filter")
@@ -822,6 +797,7 @@ class NakApp(App):
         self.query_one("#skills-table").focus()
 
     def action_refresh(self):
+        self.contents_for = None
         self.reload()
         self.load_agents()
         self.say("Refreshed.")
@@ -876,7 +852,7 @@ class NakApp(App):
             return
         self.reload()
         self.say(f"{kind} {name} is now {'on' if d['on'] else 'off'} in {d['file']} (space again reverts). "
-                 "The plan shows it; a applies. Commit the file to share it.")
+                 "a reviews and applies it. Commit the file to share it.")
 
     def action_show_entry(self):
         import json
@@ -920,7 +896,7 @@ class NakApp(App):
                        f"--agent claude --event {d['event']} --sample, then space on the Hooks tab turns it on.")
             else:
                 d = ops.new_mcp(v["name"], about=v["about"] or None, **self._server(v["server"]))
-                msg = f"Added {d['name']} to mcp.yaml. The plan shows where it goes; a applies."
+                msg = f"Added {d['name']} to mcp.yaml. a reviews and applies it."
         except CoreError as e:
             self.fail(e)
             return
@@ -1048,7 +1024,7 @@ class NakApp(App):
             except CoreError as e:
                 self.fail(e)
                 return
-            self.say(f"{r['to']} is yours now; {r['commit_note']}. The plan relinks it; a applies.")
+            self.say(f"{r['to']} is yours now; {r['commit_note']}. a reviews and applies it.")
             self.reload()
         self.push_screen(ConfirmScreen(f"fork {name}", "\n".join(lines), f"Move {name} into {d['to']} and commit?"), done)
 
@@ -1071,7 +1047,7 @@ class NakApp(App):
             return
         self.reload()
         self.say(f"Profile is now {name}" + (f" (was {d['previous']})" if d["changed"] else "")
-                 + ". The plan below links it; a applies.")
+                 + ". a reviews and applies it.")
 
     def action_save_profile(self):
         def done(name):
@@ -1082,10 +1058,9 @@ class NakApp(App):
             except CoreError as e:
                 self.fail(e)
                 return
-            note = f"; on for only some agents: {', '.join(d['differs'])}" if d["differs"] else ""
-            self.say(f"Saved profiles/{name}.txt ({len(d['skills'])} skills){note}. Commit it to share it.")
+            self.say(f"Saved profiles/{name}.txt ({len(d['skills'])} skills). Commit it to share it.")
             self.reload()
-        self.push_screen(AskScreen("Save this machine's current set as profile (name):"), done)
+        self.push_screen(AskScreen("Copy the current profile to a new one (name):"), done)
 
     # ---- history
 
@@ -1114,84 +1089,72 @@ class NakApp(App):
         if not agents or not profiles:
             return
         a, p = agent_sel.value, prof_sel.value
+        if not self.launch_ready:                           # first fill: what was started last time
+            last = ops.last_launch()
+            a, p = last.get("agent"), last.get("profile")
+            self.launch_ready = True
         with self.prevent(Select.Changed):
             agent_sel.set_options([(x, x) for x in agents])
             prof_sel.set_options([(x, x) for x in profiles])
             agent_sel.value = a if a in agents else agents[0]
             prof_sel.value = p if p in profiles else (self.state.profile if self.state.profile in profiles else profiles[0])
-        self.fill_launch_skills()
-
-    def _launch_base(self) -> set[str]:
-        agent = self.query_one("#launch-agent", Select).value
-        profile = self.query_one("#launch-profile", Select).value
-        try:
-            st = ops.load(profile=profile)
-        except CoreError:
-            return set()
-        return {s.name for s in st.active.get(agent, [])}
-
-    def fill_launch_skills(self):
-        agent = self.query_one("#launch-agent", Select).value
-        sl = self.query_one("#launch-skills", SelectionList)
-        base = self._launch_base()
-        with self.prevent(SelectionList.SelectedChanged):
-            sl.clear_options()
-            for name in sorted(self.state.skills):
-                if self.state.skills[name].available_to(agent):
-                    sl.add_option((name, name, name in base))
         self.check_launch()
-
-    def launch_args(self) -> dict:
-        agent = self.query_one("#launch-agent", Select).value
-        profile = self.query_one("#launch-profile", Select).value
-        ticked = set(self.query_one("#launch-skills", SelectionList).selected)
-        base = self._launch_base()
-        return {"agent": agent, "profile": profile,
-                "with_": sorted(ticked - base), "without": sorted(base - ticked)}
 
     def check_launch(self) -> dict | None:
         """Dry run: say what the session gets, or grey out Start with the reason."""
         info = self.query_one("#launch-info", Static)
         start = self.query_one("#launch-start", Button)
-        k = self.launch_args()
+        agent, profile = self.query_one("#launch-agent", Select).value, self.query_one("#launch-profile", Select).value
         try:
-            d = ops.run(k["agent"], k["profile"], dry_run=True, with_=k["with_"], without=k["without"])
+            d = ops.run(agent, profile, dry_run=True)
         except CoreError as e:
             start.disabled = True
             info.update(f"Can't start: {e.message}")
+            self.contents_for = None
+            self.query_one("#launch-contents", TextArea).text = ""
             return None
         start.disabled = False
-        parts = [f"+{n}" for n in d["add"]] + [f"-{n}" for n in d["remove"]]
-        info.update(f"{d['agent']} with {d['profile'] if d['profile'] != 'custom' else 'custom set'}: "
-                    + (" ".join(parts) if parts else "same skills as every session")
-                    + "\n" + " ".join(d["command"]))
+        skills = sorted(d["add"] + d["keep"])
+        info.update("\n".join([f"Skills from {profile}: {', '.join(skills) or 'none'}",
+                               *(f"Warning: {w}" for w in d["warnings"])]))
+        key = (agent, profile, self.fp)
+        if key != self.contents_for:
+            self.contents_for = key
+            self.query_one("#launch-contents", TextArea).text = f"Asking {agent} what this session would have…"
+            self.load_contents(key)
         return d
 
+    @work(thread=True, exclusive=True, group="contents")
+    def load_contents(self, key: tuple):
+        """The agent lists its own tools and skills; takes a few seconds, so off the UI thread."""
+        try:
+            text = report.contents_text(ops.session_contents(key[0], key[1]))
+        except CoreError as e:
+            text = f"[{e.code}] {e.message}"
+        self.from_worker(self._show_contents, key, text)
+
+    def _show_contents(self, key: tuple, text: str):
+        if key == self.contents_for:                        # another choice was made meanwhile
+            self.main("#launch-contents", TextArea).text = text
+
     @on(Select.Changed, "#launch-agent")
-    def _agent_changed(self, event):
-        self.fill_launch_skills()
-
     @on(Select.Changed, "#launch-profile")
-    def _profile_changed(self, event):
-        self.fill_launch_skills()
-
-    @on(SelectionList.SelectedChanged, "#launch-skills")
-    def _ticks_changed(self, event):
+    def _launch_changed(self, event):
         self.check_launch()
 
     @on(Button.Pressed, "#launch-start")
     def action_launch(self):
-        if self.check_launch() is None:
+        d = self.check_launch()
+        if d is None:
             return
-        k = self.launch_args()
         try:
             with self.hand_over():
-                out = ops.run(k["agent"], k["profile"], with_=k["with_"], without=k["without"])
+                out = ops.run(d["agent"], d["profile"])
         except CoreError as e:
             self.fail(e)
             return
         self.last_launch = out
-        self.say(f"{k['agent']} exited with code {out['exit_code']}.")
+        self.say(f"{d['agent']} exited with code {out['exit_code']}.")
         self.reload()
 
 

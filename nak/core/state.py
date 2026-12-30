@@ -18,8 +18,7 @@ further inside it; a folder without one is a category. The path between the root
 the skill is its group ("frontend/react"). Agents' skill folders stay flat: a skill is
 linked by its name, wherever it sits in the repo.
 
-Active set for an agent = the selected profile, then the lines of the local
-enabled file in order (later lines win), keeping only skills available to it.
+Active set for an agent = the selected profile, keeping only skills available to it.
 A line ending in "/" names a group: every live skill in it and in the groups below it.
 
 A profile is profiles/<name>.txt (one skill per line) or profiles/<name>.toml, which
@@ -391,7 +390,7 @@ def expand(ref: str, skills: dict[str, Skill]) -> list[str]:
 
 
 def _check_ref(ref, where, skills, deprecated, problems) -> list[str] | None:
-    """Skill names a profile or enabled line names; None (with a problem) if it names nothing known."""
+    """Skill names a profile line names; None (with a problem) if it names nothing known."""
     if is_group_ref(ref):
         if ref.strip("/") in groups(skills) | groups(deprecated):
             return expand(ref, skills)
@@ -410,8 +409,7 @@ def _check_name(name, where, skills, deprecated, problems) -> bool:
     return False
 
 
-def active_sets(repo, agents, skills, deprecated, profile, problems,
-                enabled: str | None = None) -> dict[str, list[Skill]]:
+def active_sets(repo, agents, skills, deprecated, profile, problems) -> dict[str, list[Skill]]:
     # wanted[agent] = set of names
     wanted = {a: set() for a in agents}
 
@@ -419,38 +417,6 @@ def active_sets(repo, agents, skills, deprecated, profile, problems,
         for name in _check_ref(line, where, skills, deprecated, problems) or []:
             for a in agents:
                 wanted[a].add(name)
-
-    ef = config_dir() / "enabled"
-    if enabled is None and ef.is_file():
-        enabled = ef.read_text(encoding="utf-8")
-    if enabled is not None:
-        for n, line in _parse_list(enabled):
-            where = f"{ef}:{n}"
-            parts = line.split()
-            off = parts[0].startswith("-")
-            name = parts[0].lstrip("+-")
-            if len(parts) > 2 or not name.strip("/"):
-                problems.append(Problem("error", "bad_enabled_line",
-                                        f"{where}: expected '[+|-]<skill or group/> [<agent>]'", ef))
-                continue
-            targets = list(agents)
-            if len(parts) == 2:
-                if parts[1] not in agents:
-                    problems.append(Problem("error", "unknown_agent", f"{where}: no agent '{parts[1]}' in targets.toml", ef))
-                    continue
-                targets = [parts[1]]
-            if is_group_ref(name):
-                for n in _check_ref(name, where, skills, deprecated, problems) or []:
-                    for a in targets:
-                        (wanted[a].discard if off else wanted[a].add)(n)
-                continue
-            if not off and not _check_name(name, where, skills, deprecated, problems):
-                continue
-            if not off and len(parts) == 2 and not skills[name].available_to(parts[1]):
-                problems.append(Problem("warning", "wrong_agent",
-                                        f"{where}: '{name}' is only for {skills[name].scope}; not linked for {parts[1]}", ef))
-            for a in targets:
-                (wanted[a].discard if off else wanted[a].add)(name)
 
     return {a: sorted((skills[n] for n in names if n in skills and skills[n].available_to(a)),
                       key=lambda s: s.name)
@@ -531,16 +497,14 @@ def profile_names(repo: Path) -> list[str]:
     return sorted({f.stem for f in d.iterdir() if f.is_file() and f.suffix in (".txt", ".toml")})
 
 
-def load(repo: Path | None = None, profile: str | None = None, enabled: str | None = None) -> State:
+def load(repo: Path | None = None, profile: str | None = None) -> State:
     """profile: work out the active set for this profile instead of the selected one
-    (used to preview `nak profile <name>` and for `nak run --profile`).
-    enabled: the text of ~/.config/nak/enabled to use instead of the file (pending
-    changes, previewed before they're written)."""
+    (used to preview `nak profile <name>` and for `nak run --profile`)."""
     repo = (repo or paths.repo_root()).resolve()
     agents = load_agents(repo)
     problems: list[Problem] = []
     skills, deprecated = find_skills(repo, set(agents), problems)
     profile = profile or selected_profile()
-    active = active_sets(repo, agents, skills, deprecated, profile, problems, enabled)
+    active = active_sets(repo, agents, skills, deprecated, profile, problems)
     return State(repo, paths.home(), agents, skills, deprecated, profile, active, problems,
                  profile_session(repo, profile))

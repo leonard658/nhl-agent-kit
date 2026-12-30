@@ -38,10 +38,6 @@ def own_lines(out):
     return [l for l in out.splitlines() if l.split(":")[0] not in bundled.names()]
 
 
-def enabled_file(home):
-    return home / ".config" / "nak" / "enabled"
-
-
 # ---------------------------------------------------------------- list / show
 
 def test_list_text_and_json(nak, fake_repo, fake_home):
@@ -214,83 +210,6 @@ def test_conflicts_are_shown_and_skipped(nak, fake_repo, fake_home):
     assert "! conflict" in out and "something not made by nak" in out
     assert "Applied 2 change(s)" in out
     assert not (theirs / ".nak-copy").exists()
-
-
-# ---------------------------------------------------------------- enable / disable
-
-def test_disable_for_one_agent_then_apply(nak, fake_repo, fake_home):
-    code, out, _ = nak("disable", "kit-canary", "--agent", "codex")
-    assert code == 0 and "is now off for codex" in out
-    assert enabled_file(fake_home).read_text() == "-kit-canary codex\n"
-    nak("apply", "--yes", "--mode", "copy")
-    assert linked(fake_home) == [True, False, True]
-
-
-def test_enable_undoes_a_disable_without_adding_a_line(nak, fake_repo, fake_home):
-    nak("disable", "kit-canary", "--agent", "codex")
-    code, out, _ = nak("enable", "kit-canary", "--agent", "codex")
-    assert "is now on for codex" in out
-    assert enabled_file(fake_home).read_text() == ""             # the profile already has it
-
-
-def test_agent_scoped_toggle_leaves_other_agents_lines(nak, fake_repo, fake_home):
-    enabled_file(fake_home).parent.mkdir(parents=True)
-    enabled_file(fake_home).write_text("-kit-canary claude\n-kit-canary codex\n")
-    nak("enable", "kit-canary", "--agent", "codex")
-    assert enabled_file(fake_home).read_text() == "-kit-canary claude\n"
-
-
-def test_toggle_twice_is_a_no_op(nak, fake_repo, fake_home):
-    nak("disable", "kit-canary")
-    code, d = j(nak, "disable", "kit-canary")
-    assert code == 0 and d["data"]["changed"] is False
-    assert enabled_file(fake_home).read_text() == "-kit-canary\n"
-    code, out, _ = nak("enable", "kit-canary")
-    assert "now on" in out
-
-
-def test_enable_a_library_skill(nak, fake_repo, fake_home):
-    add_skill(fake_repo, "core/lib-skill")
-    code, d = j(nak, "enable", "lib-skill")
-    assert d["data"]["active"] == {"claude": True, "codex": True, "antigravity": True}
-    assert enabled_file(fake_home).read_text() == "lib-skill\n"
-    nak("apply", "--yes", "--mode", "copy")
-    assert linked(fake_home, "lib-skill") == [True] * 3
-
-
-def test_enable_keeps_comments_and_other_lines(nak, fake_repo, fake_home):
-    add_skill(fake_repo, "core/lib-skill")
-    add_skill(fake_repo, "core/other")
-    enabled_file(fake_home).parent.mkdir(parents=True)
-    enabled_file(fake_home).write_text("# my machine\nother\n-lib-skill claude\n")
-    nak("enable", "lib-skill")
-    assert enabled_file(fake_home).read_text() == "# my machine\nother\nlib-skill\n"
-
-
-def test_agent_only_skill_enable_scope(nak, fake_repo, fake_home):
-    add_skill(fake_repo, "agents/claude/cc-only")
-    code, d = j(nak, "enable", "cc-only", "--agent", "codex")
-    assert code == 1 and d["error"]["code"] == "wrong_agent"
-    assert d["error"]["message"] == "'cc-only' is only for claude"
-    code, d = j(nak, "enable", "cc-only")
-    assert code == 0 and d["data"]["active"] == {"claude": True}
-
-
-@pytest.mark.parametrize("argv, code_", [
-    (("enable", "nope"), "unknown_skill"),
-    (("disable", "nope"), "unknown_skill"),
-    (("enable", "kit-canary", "--agent", "gemini"), "unknown_agent"),
-])
-def test_enable_disable_errors(nak, fake_repo, fake_home, argv, code_):
-    code, d = j(nak, *argv)
-    assert code == 1 and d["error"]["code"] == code_
-    assert not enabled_file(fake_home).exists()
-
-
-def test_enable_deprecated_is_refused(nak, fake_repo, fake_home):
-    add_skill(fake_repo, "deprecated/core/old-skill")
-    code, d = j(nak, "enable", "old-skill")
-    assert d["error"]["code"] == "deprecated_skill"
 
 
 # ---------------------------------------------------------------- sync

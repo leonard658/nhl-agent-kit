@@ -184,7 +184,7 @@ def test_fork_moves_to_core_and_drops_lock_and_patch(repo, up, nak):
     assert add(nak, up)[0] == 0
     edit(start(nak))
     assert nak("patch", "fx", "--save", "--yes")[0] == 0
-    assert nak("enable", "fx")[0] == 0
+    ops.set_in_profile("fx", True)
     code, out, err = nak("fork", "fx", "--yes")
     assert code == 0, out + err
     assert "patch is already in the files" in out

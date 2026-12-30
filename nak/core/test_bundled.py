@@ -5,6 +5,7 @@ import pytest
 
 from nak.core import bundled, ops
 from nak.core import state as statemod
+from nak.core.errors import CoreError
 
 
 def test_skill_scout_ships_with_nak():
@@ -22,13 +23,14 @@ def test_library_and_show_include_bundled(fake_repo, nak):
     assert d["source"] == "nak" and "name: skill-scout" in d["text"]
 
 
-def test_bundled_skills_are_never_linked_or_enabled(fake_repo, nak):
+def test_bundled_skills_are_never_linked_or_in_a_profile(fake_repo, nak):
     st = statemod.load()
     assert "skill-scout" not in st.skills
     code, out, _ = nak("plan", "--json")
     assert "skill-scout" not in out
-    code, out, _ = nak("enable", "skill-scout", "--json")
-    assert code == 1 and json.loads(out)["error"]["code"] == "unknown_skill"
+    with pytest.raises(CoreError) as e:
+        ops.set_in_profile("skill-scout", True)
+    assert e.value.code == "unknown_skill"
 
 
 def test_repo_skill_with_a_bundled_name_is_an_error(fake_repo):
