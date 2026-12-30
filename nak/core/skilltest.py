@@ -16,9 +16,7 @@ which must not trigger. If the skill is installed for real in the agent's user f
 the control can't tell anything and is skipped with a note.
 
 No tool call may name the repo: the reply could then come from the agent reading the
-repo itself. The scratch project is deleted afterwards. Codex runs in one shared test
-home, ~/.nak-test/codex-home (liveproof.codex_home: its Windows sandbox is set up once,
-not once per run), whose sign-in copy is removed after each run. Event streams are kept under
+repo itself. The scratch project is deleted afterwards. Event streams are kept under
 ~/.local/state/nak/tests/<skill>/<when>/ for a look afterwards.
 """
 from __future__ import annotations
@@ -88,27 +86,12 @@ class Case:
 
 # ---------------------------------------------------------------- one agent run
 
-def _project_folder(agent: Agent) -> str | None:
-    return agent.config.get("project_skills")
-
-
-def _evidence(agent_id: str, prompt: str, project: Path, env: dict, skill: str, folder_rel: str,
-              codex_auth: Path):
-    """Run one prompt in one agent; liveproof.Evidence. Raises liveproof.AgentMissing."""
+def _claude(prompt: str, project: Path, env: dict, skill: str):
     from nak import liveproof
-    skill_md = project / folder_rel / skill / "SKILL.md"
-    if agent_id == "claude":
-        return liveproof.claude(prompt, project, env, skill=skill)
-    if agent_id == "antigravity":
-        return liveproof.antigravity(prompt, project, env, skill_md)
-    if agent_id == "codex":
-        with liveproof.codex_home(codex_auth) as home:      # shared test home; sign-in copy removed after
-            return liveproof.codex(prompt, project, {**env, "CODEX_HOME": str(home)}, skill_md,
-                                   project / folder_rel, skill=skill)
-    raise liveproof.AgentMissing(f"nak test has no runner for {agent_id}")
+    return liveproof.claude(prompt, project, env, skill=skill)
 
 
-RUNNERS = {"claude", "antigravity", "codex"}
+RUNNERS = {"claude": _claude}       # agent id -> run one prompt there; gives liveproof.Evidence
 
 
 def _installed_for_real(agent: Agent, skill: str) -> bool:
@@ -116,13 +99,11 @@ def _installed_for_real(agent: Agent, skill: str) -> bool:
 
 
 def _run_agent(agent: Agent, skill: str, folder: Path, cases: dict[str, list[str]], env: dict, repo: Path,
-               work: Path, logs: Path, evidence=_evidence) -> list[Case]:
+               work: Path, logs: Path) -> list[Case]:
     from nak import liveproof
-    rel = _project_folder(agent)
     todo = [Case(agent.id, k, p) for k in KINDS for p in cases[k]]
     todo.append(Case(agent.id, "control", cases["should_trigger"][0]))
     real = _installed_for_real(agent, skill)
-    codex_auth = Path(env["CODEX_HOME"]) if env.get("CODEX_HOME") else paths.home() / ".codex"
     for i, c in enumerate(todo):
         if c.kind == "control" and real:
             c.status, c.detail = "skipped", f"{skill} is installed for real in {agent.skills}, so a control can't tell anything"
@@ -130,10 +111,10 @@ def _run_agent(agent: Agent, skill: str, folder: Path, cases: dict[str, list[str
         project = work / f"{agent.id}-{i}" / "project"
         project.mkdir(parents=True)
         if c.kind != "control":
-            shutil.copytree(folder, project / rel / skill)
+            shutil.copytree(folder, project / agent.config["project_skills"] / skill)
         aenv = liveproof.agent_env(env, project, repo)
         try:
-            ev = evidence(agent.id, c.prompt, project, aenv, skill, rel, codex_auth)
+            ev = RUNNERS[agent.id](c.prompt, project, aenv, skill)
         except liveproof.AgentMissing as e:
             c.status, c.detail = "skipped", str(e)
             continue
@@ -169,7 +150,7 @@ def _judge(c: Case, ev, repo: Path) -> tuple[str, str]:
 # ---------------------------------------------------------------- all agents
 
 def run_tests(skill: str, folder: Path, agents: dict[str, Agent], env: dict | None = None,
-              repo: Path | None = None, only: str | None = None, statuses=None, evidence=_evidence) -> dict:
+              repo: Path | None = None, only: str | None = None, statuses=None) -> dict:
     """Run a skill's tests.yaml in every signed-in agent (or `only` that one).
     statuses: {agent id: AgentStatus} (default: checked now)."""
     from nak.core import status as statusmod
@@ -183,9 +164,8 @@ def run_tests(skill: str, folder: Path, agents: dict[str, Agent], env: dict | No
     per_agent, runnable = {}, {}
     for a, ag in chosen.items():
         s = statuses[a]
-        if a not in RUNNERS or not _project_folder(ag):
-            per_agent[a] = {"status": "skipped", "detail": "nak test can't run this agent yet "
-                                                          "(no runner, or no project_skills in targets.toml)"}
+        if a not in RUNNERS:
+            per_agent[a] = {"status": "skipped", "detail": "nak test has no runner for this agent"}
         elif not s.signed_in:
             per_agent[a] = {"status": "skipped", "detail": f"{s.state}: {s.detail}"}
         else:
@@ -196,7 +176,7 @@ def run_tests(skill: str, folder: Path, agents: dict[str, Agent], env: dict | No
     work = Path(tempfile.mkdtemp(prefix="nak-test-"))
     try:
         with ThreadPoolExecutor(max_workers=max(1, len(runnable))) as pool:
-            futures = {a: pool.submit(_run_agent, ag, skill, folder, cases, env, repo, work / a, logs, evidence)
+            futures = {a: pool.submit(_run_agent, ag, skill, folder, cases, env, repo, work / a, logs)
                        for a, ag in runnable.items()}
             results = [c for a in runnable for c in futures[a].result()]
     finally:

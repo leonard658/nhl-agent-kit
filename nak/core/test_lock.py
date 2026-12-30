@@ -15,7 +15,7 @@ def entry(name="frontend", **kw):
 
 
 def test_round_trip(tmp_path):
-    entries = {"b-skill": entry("b-skill", agents=["claude", "codex"], patch="patches/b-skill.patch"),
+    entries = {"b-skill": entry("b-skill", agents=["claude", "other"], patch="patches/b-skill.patch"),
                "a-skill": entry("a-skill", track="main", source='weird "quoted" \\ path')}
     lock.write(tmp_path, entries)
     text = (tmp_path / "skills.lock").read_text(encoding="utf-8")
@@ -84,7 +84,7 @@ def add_vendor(repo, owner, name):
     return d
 
 
-def test_lock_agents_scope_limits_linking(fake_repo):
+def test_lock_agents_scope_limits_linking(two_agents, fake_repo):
     add_vendor(fake_repo, "acme", "scoped")
     add_vendor(fake_repo, "acme", "everywhere")
     lock.write(fake_repo, {"scoped": entry("scoped", agents=["claude"]), "everywhere": entry("everywhere")})
@@ -92,7 +92,7 @@ def test_lock_agents_scope_limits_linking(fake_repo):
     st = state.load()
     names = {a: [s.name for s in st.active[a]] for a in st.agents}
     assert names["claude"] == ["everywhere", "kit-canary", "scoped"]
-    assert names["codex"] == names["antigravity"] == ["everywhere", "kit-canary"]
+    assert names["other"] == ["everywhere", "kit-canary"]
     assert st.skills["scoped"].scope == "claude" and st.skills["everywhere"].scope is None
     assert not st.errors
 

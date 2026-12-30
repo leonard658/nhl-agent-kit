@@ -1,9 +1,9 @@
 """Live proof for the TUI (opt-in: pytest -m live): a profile picked in the TUI and
-applied with `a`, `y` reaches each real agent.
+applied with `a`, `y` reaches the real agent.
 
 The TUI runs under Textual's Pilot with nak's home set to a temp project, so the apply
-lands in the agents' project-scope skill folders (as in nak/test_live_canary.py). Pilot
-switches to the kit-swap profile (only kit-library-probe) and applies; then the agent is asked for the
+lands in Claude Code's project-scope skills folder (as in nak/test_live_canary.py). Pilot
+switches to the kit-swap profile (only kit-library-probe) and applies; then Claude is asked for the
 probe check and must load the skill from its folder and print the marker. The control
 applies the default profile the same way: no load, no marker. nak's own config and state
 move out of the project before the agent runs, and the real home is never written.
@@ -20,7 +20,6 @@ pytest.importorskip("textual")
 from textual.widgets import DataTable, Static                      # noqa: E402
 
 from nak import liveproof                                          # noqa: E402
-from nak.conftest import REAL_HOME                                 # noqa: E402
 from nak.core import status as statusmod                           # noqa: E402
 from nak.test_live_canary import require_signed_in                 # noqa: E402
 from nak.tui.app import NakApp                                     # noqa: E402
@@ -29,11 +28,9 @@ REPO = Path(__file__).resolve().parents[2]
 SKILL = "kit-library-probe"
 MARKER = "KIT-LIBRARY-PROBE-OK kit-library-probe v1"
 PROMPT = yaml.safe_load((REPO / "core" / SKILL / "tests.yaml").read_text(encoding="utf-8"))["should_trigger"][0]
-FOLDER = {"claude": ".claude/skills", "codex": ".agents/skills", "antigravity": ".agents/skills"}
-MODE = {"antigravity": "copy"}          # Antigravity skips junctions (see test_live_canary.py)
 
 
-def apply_in_tui(project: Path, mode: str, tick: bool, monkeypatch) -> str:
+def apply_in_tui(project: Path, tick: bool, monkeypatch) -> str:
     monkeypatch.setenv("NAK_HOME", str(project))
     monkeypatch.setenv("NAK_REPO", str(REPO))
     monkeypatch.setattr(statusmod, "all_status", lambda agents: {             # no auth calls from the TUI
@@ -41,7 +38,7 @@ def apply_in_tui(project: Path, mode: str, tick: bool, monkeypatch) -> str:
         for a, ag in agents.items()})
 
     async def go():
-        app = NakApp(poll=None, mode=mode)
+        app = NakApp(poll=None)
         async with app.run_test(size=(160, 50)) as pilot:
             await pilot.pause()
             if tick:
@@ -58,18 +55,16 @@ def apply_in_tui(project: Path, mode: str, tick: bool, monkeypatch) -> str:
 
 @pytest.mark.live
 @pytest.mark.parametrize("tick", [True, False], ids=["picked", "control"])
-@pytest.mark.parametrize("agent", list(FOLDER))
-def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
+def test_tui_tick_reaches_claude(tick, tmp_path, real_env, monkeypatch):
     project = tmp_path / "project"
     project.mkdir()
     env = liveproof.agent_env(real_env, project, REPO)
-    require_signed_in(agent, env)
+    require_signed_in("claude", env)
 
-    said = apply_in_tui(project, MODE.get(agent, "auto"), tick, monkeypatch)
+    said = apply_in_tui(project, tick, monkeypatch)
     liveproof.strip_to_skills(project)          # roles, hooks etc. would be project-scope config here
     assert said.strip().startswith("Applied"), said
-    skill_md = project / FOLDER[agent] / SKILL / "SKILL.md"
-    assert skill_md.is_file() == tick
+    assert (project / ".claude" / "skills" / SKILL / "SKILL.md").is_file() == tick
     nak_home = tmp_path / "nak-home"
     nak_home.mkdir()
     for d in (".config", ".local"):
@@ -77,14 +72,7 @@ def test_tui_tick_reaches_agent(agent, tick, tmp_path, real_env, monkeypatch):
             shutil.move(project / d, nak_home / d)
 
     try:
-        if agent == "claude":
-            ev = liveproof.claude(PROMPT, project, env, skill=SKILL)
-        elif agent == "antigravity":
-            ev = liveproof.antigravity(PROMPT, project, env, skill_md)
-        else:
-            with liveproof.codex_home(Path(REAL_HOME) / ".codex") as home:
-                ev = liveproof.codex(PROMPT, project, {**env, "CODEX_HOME": str(home)}, skill_md, project / FOLDER[agent],
-                                     skill=SKILL)
+        ev = liveproof.claude(PROMPT, project, env, skill=SKILL)
     except liveproof.AgentMissing as e:
         pytest.skip(str(e))
     detail = f"reply={ev.reply[:200]!r} tools={ev.tool_calls} error={ev.error}"
@@ -126,8 +114,7 @@ def test_tui_plugins_tab_installs_through_claude(tmp_path, real_env, monkeypatch
 
     def claude_rows(app):
         t = app.query_one("#plugins-table", DataTable)
-        return {(str(r[1]), str(r[2])): str(r[3]) for r in (t.get_row_at(i) for i in range(t.row_count))
-                if str(r[0]) == "claude"}
+        return {(str(r[0]), str(r[1])): str(r[2]) for r in (t.get_row_at(i) for i in range(t.row_count))}
 
     async def go():
         app = NakApp(poll=None)

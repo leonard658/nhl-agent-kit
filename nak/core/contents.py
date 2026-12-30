@@ -2,17 +2,14 @@
 itself (its own tools and skills, plugins, account connectors, MCP servers, your own skills).
 
     now = state.load(); s = session.build(now, state.load(profile="web"), "claude")
-    session.prepare(s, now.agents["claude"], now.repo)
-    contents.read(now, s, cwd) -> {"groups": [{"title", "source", "items"}], "complete", "notes"}
+    session.prepare(s, now.repo)
+    contents.read(now, s, cwd) -> {"groups": [{"title", "source", "items"}], "notes"}
 
-The list comes from the agent, not from guessing. targets.toml `session_contents` names how:
-
-  "init-event"    start `claude -p` with the session's flags and stop it at its first `init`
-                  event, which lists tools, skills, MCP servers and subagents. That event comes
-                  before any model call, and the API address is pointed at a dead port in case
-                  the stop is late. SessionStart hooks do run, as in any session.
-  "prompt-input"  `codex debug prompt-input` prints what the model would be sent
-  missing         the agent can't say; only the profile's skills are listed
+The list comes from the agent, not from guessing (targets.toml `session_contents`). Claude
+Code ("init-event"): start `claude -p` with the session's flags and stop it at its first
+`init` event, which lists tools, skills, MCP servers and subagents. That event comes before
+any model call, and the API address is pointed at a dead port in case the stop is late.
+SessionStart hooks do run, as in any session.
 
 Source of a group: "profile", "kit" (roles), "yours" (in the agent's or project's folder,
 or an MCP server you added), "account" (connected through the agent's account) or "agent".
@@ -44,28 +41,18 @@ def _group(title: str, source: str, items) -> dict:
 def read(now: State, s: Session, cwd: Path) -> dict:
     agent = now.agents[s.agent]
     wanted = sorted(s.add + s.keep)
-    kind = agent.config.get("session_contents")
-    if kind is None:
-        return {"agent": s.agent, "profile": s.profile, "complete": False,
-                "groups": [_group(f"Skills from profile {s.profile}", "profile", wanted)],
-                "notes": [f"{agent.name} can't list what a session has, so its own tools and skills aren't shown."]}
     exe = shutil.which(agent.cli)
     if exe is None:
         raise CoreError("not_installed", f"{agent.cli} isn't on PATH; is {agent.name} installed?")
     try:
-        if kind == "init-event":
-            groups, listed, notes = _claude(_init_event([exe, *s.flags], cwd), now, agent, wanted, cwd)
-        elif kind == "prompt-input":
-            groups, listed, notes = _codex([exe, *s.flags], agent, wanted, cwd)
-        else:
-            raise CoreError("bad_targets", f"targets.toml: unknown session_contents '{kind}' for {s.agent}")
+        groups, listed, notes = _claude(_init_event([exe, *s.flags], cwd), now, agent, wanted, cwd)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise CoreError("contents_failed", f"{agent.name} didn't say what the session has: {e}") from None
     missing = [n for n in wanted if n not in listed]
     if missing:
         notes.insert(0, f"MISSING: {agent.name} doesn't list {', '.join(missing)} from the profile.")
     first = _group(f"Skills from profile {s.profile}", "profile", [n for n in wanted if n in listed])
-    return {"agent": s.agent, "profile": s.profile, "complete": True,
+    return {"agent": s.agent, "profile": s.profile,
             "groups": [first, *(g for g in groups if g["items"])], "notes": notes}
 
 
@@ -147,52 +134,3 @@ def _claude(e: dict, now: State, agent: Agent, wanted: list[str], cwd: Path):
     notes.append("Listed by a print session (claude -p); an interactive one can differ by a few of "
                  "Claude Code's own tools, such as asking you questions and plan mode.")
     return groups, set(skills), notes
-
-
-# ---------------------------------------------------------------- Codex
-
-def _run(cmd: list[str], cwd: Path) -> str:
-    r = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=TIMEOUT)
-    if r.returncode:
-        raise CoreError("contents_failed", f"`{' '.join(cmd[-2:])}` failed: {r.stderr.strip()[-300:]}")
-    return r.stdout
-
-
-def _codex_tools(items: list) -> list[str]:
-    """Tool names in the prompt: declared ones (namespace.name) and those its exec tool lists."""
-    out = []
-    for m in items:
-        for t in m.get("tools") or []:
-            kids = t.get("tools") or []
-            ns = t.get("name", "")
-            for x in kids or [t]:
-                out.append(x["name"] if ns == "functions" or not kids else f"{ns}.{x['name']}")
-                out += re.findall(r"^### `([^`]+)`", x.get("description") or "", re.M)
-    return out
-
-
-def _codex(cmd: list[str], agent: Agent, wanted: list[str], cwd: Path):
-    try:
-        items = [m for m in json.loads(_run([*cmd, "debug", "prompt-input", "hi"], cwd)) if isinstance(m, dict)]
-        servers = json.loads(_run([*cmd, "mcp", "list", "--json"], cwd) or "[]")
-    except ValueError:
-        raise CoreError("contents_failed", "Codex's answer isn't the JSON nak expects; did it change?") from None
-    text = "\n".join(c.get("text") or "" for m in items for c in m.get("content") or [] if isinstance(c, dict))
-    roots = dict(re.findall(r"^- `(r\d+)` = `([^`]+)`", text, re.M))
-    found = re.findall(r"^- ([\w.:-]+): .*?\(file: (.+?)/SKILL\.md\)", text, re.M)
-    groups, own, yours = [], [], {}
-    for name, path in found:
-        root = path.split("/", 1)[0]
-        folder = roots.get(root) or path.rsplit("/", 1)[0]
-        if name in wanted:
-            continue
-        if "/.system" in folder:
-            own.append(name)
-        else:
-            yours.setdefault(folder, []).append(name)
-    groups += [_group(f"Your own skills in {f} (not in the profile)", "yours", v) for f, v in sorted(yours.items())]
-    groups.append(_group("Skills built into Codex", "agent", own))
-    groups.append(_group("Tools built into Codex", "agent", _codex_tools(items)))
-    groups.append(_group("MCP servers", "yours", [m.get("name", "?") for m in servers if m.get("enabled", True)]))
-    return groups, {n for n, _ in found}, ["Codex may hold back some tools until it needs them; those aren't listed."]

@@ -10,7 +10,7 @@ def no_real_contents(monkeypatch):
 
     def fake(agent, profile=None):
         asked.append((agent, profile))
-        return {"agent": agent, "profile": profile, "complete": True, "notes": ["a note"],
+        return {"agent": agent, "profile": profile, "notes": ["a note"],
                 "groups": [{"title": f"Tools of {agent} with {profile}", "source": "agent", "items": ["Read"]}]}
     monkeypatch.setattr(ops, "session_contents", fake)
     return asked

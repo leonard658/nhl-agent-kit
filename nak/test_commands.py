@@ -18,7 +18,7 @@ def j(nak, *argv):
 
 
 def dirs(home):
-    return [home / ".claude" / "skills", home / ".agents" / "skills", home / ".gemini" / "config" / "skills"]
+    return [home / ".claude" / "skills"]
 
 
 def linked(home, name="kit-canary"):
@@ -47,9 +47,9 @@ def test_list_text_and_json(nak, fake_repo, fake_home):
     assert code == 0
     assert out.splitlines() == [
         "profile: default",
-        "SKILL       STATUS   AGENTS                    PATH",
-        "kit-canary  active   claude,codex,antigravity  core/kit-canary",
-        "lib-skill   library  -                         core/lib-skill",
+        "SKILL       STATUS   AGENTS  PATH",
+        "kit-canary  active   claude  core/kit-canary",
+        "lib-skill   library  -       core/lib-skill",
     ]
 
     code, d = j(nak, "list")
@@ -101,7 +101,7 @@ def test_library_lines_tag_agent_only_skills(nak, fake_repo):
 
 
 def test_help_commands_write_nothing(nak, fake_repo, fake_home, tmp_path):
-    """help runs these inside agents, some in a read-only sandbox (Codex): no files may appear."""
+    """help runs these inside a session, which may be read-only: no files may appear."""
     add_skill(fake_repo, "core/lib-skill")
     def snapshot():
         return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")
@@ -131,8 +131,8 @@ def test_plan_text(nak, fake_repo, fake_home):
     assert code == 0
     assert "Plan (link mode: copy)" in out
     assert "+ create   kit-canary               ~/.claude/skills/kit-canary -> core/kit-canary  [claude]" in out
-    assert "3 to change, 0 conflict(s) skipped, 0 already correct" in out
-    assert linked(fake_home) == [False] * 3
+    assert "1 to change, 0 conflict(s) skipped, 0 already correct" in out
+    assert linked(fake_home) == [False]
 
 
 def test_plan_with_state_errors_exits_1(nak, fake_repo, fake_home):
@@ -149,7 +149,7 @@ def test_apply_needs_confirmation_when_not_interactive(nak, fake_repo, fake_home
     code, out, err = nak("apply")
     assert code == 1 and "--yes" in err
     assert "Plan (link mode:" in out                              # the plan was still shown
-    assert linked(fake_home) == [False] * 3
+    assert linked(fake_home) == [False]
     code, d = j(nak, "apply")
     assert d["error"]["code"] == "needs_yes"
 
@@ -161,9 +161,9 @@ def test_apply_asks_when_interactive(nak, fake_repo, fake_home, monkeypatch, ans
     monkeypatch.setattr("builtins.input", lambda prompt: asked.append(prompt) or answer)
     code, out, _ = nak("apply", "--mode", "copy")
     assert code == 0
-    assert asked == ["Apply 3 change(s)? [y/N] "]
+    assert asked == ["Apply 1 change(s)? [y/N] "]
     assert out.startswith("Plan (link mode: copy)")             # plan shown before asking
-    assert linked(fake_home) == [applied] * 3
+    assert linked(fake_home) == [applied]
     assert ("Cancelled; nothing changed." in out) == (not applied)
 
 
@@ -176,22 +176,22 @@ def test_apply_treats_end_of_input_as_no(nak, fake_repo, fake_home, monkeypatch)
     monkeypatch.setattr("builtins.input", eof)
     code, out, _ = nak("apply", "--mode", "copy")
     assert code == 0 and "Cancelled; nothing changed." in out
-    assert linked(fake_home) == [False] * 3
+    assert linked(fake_home) == [False]
 
 
 def test_apply_yes_then_clean_then_undo(nak, fake_repo, fake_home):
     code, d = j(nak, "apply", "--yes", "--mode", "copy")
     assert code == 0 and d["data"]["applied"] and d["data"]["journal"]["status"] == "applied"
-    assert linked(fake_home) == [True] * 3
+    assert linked(fake_home) == [True]
 
     code, out, _ = nak("plan", "--mode", "copy")
-    assert "nothing to change" in out and "3 already correct" in out
+    assert "nothing to change" in out and "1 already correct" in out
     code, out, _ = nak("apply", "--mode", "copy")                # nothing to do: no question asked
     assert code == 0 and "nothing to change" in out
 
     code, out, _ = nak("undo")
-    assert code == 0 and "3 change(s) reverted" in out
-    assert linked(fake_home) == [False] * 3
+    assert code == 0 and "1 change(s) reverted" in out
+    assert linked(fake_home) == [False]
     code, d = j(nak, "undo")
     assert code == 1 and d["error"]["code"] == "nothing_to_undo"
 
@@ -208,7 +208,7 @@ def test_conflicts_are_shown_and_skipped(nak, fake_repo, fake_home):
     theirs.mkdir(parents=True)
     code, out, _ = nak("apply", "--yes", "--mode", "copy")
     assert "! conflict" in out and "something not made by nak" in out
-    assert "Applied 2 change(s)" in out
+    assert "Applied" not in out
     assert not (theirs / ".nak-copy").exists()
 
 
@@ -218,7 +218,7 @@ def test_sync_outside_git_skips_the_pull(nak, fake_repo, fake_home):
     code, out, _ = nak("sync", "--yes", "--mode", "copy")
     assert code == 0
     assert out.startswith("not a git checkout; skipped git pull")
-    assert linked(fake_home) == [True] * 3
+    assert linked(fake_home) == [True]
 
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main",
@@ -260,7 +260,7 @@ def test_sync_pulls_then_links_what_arrived(nak, fake_home, cloned_repo):
     assert code == 0, d
     assert d["data"]["pull"]["pulled"] is True
     assert (mine / "core" / "new-skill" / "SKILL.md").is_file()
-    assert linked(fake_home, "new-skill") == [True] * 3
+    assert linked(fake_home, "new-skill") == [True]
 
 
 def test_sync_stops_if_the_pull_fails(nak, fake_home, cloned_repo):
@@ -272,18 +272,18 @@ def test_sync_stops_if_the_pull_fails(nak, fake_home, cloned_repo):
     git(other, "push", "-q")
     code, d = j(nak, "sync", "--yes", "--mode", "copy")
     assert code == 1 and d["error"]["code"] == "pull_failed"
-    assert linked(fake_home) == [False] * 3
+    assert linked(fake_home) == [False]
 
 
-def test_sync_prune_removes_links_of_a_dropped_agent(nak, fake_repo, fake_home):
+def test_sync_prune_removes_links_of_a_dropped_agent(nak, two_agents, fake_repo, fake_home):
     nak("sync", "--yes", "--mode", "copy")
     t = (fake_repo / "targets.toml").read_text()
-    (fake_repo / "targets.toml").write_text(t[:t.index("[antigravity]")])
+    (fake_repo / "targets.toml").write_text(t[:t.index("[other]")])
     code, out, _ = nak("plan", "--mode", "copy")
     assert "nak sync --prune removes them" in out
     code, out, _ = nak("sync", "--yes", "--prune", "--mode", "copy")
     assert code == 0 and "[dropped agent]" in out
-    assert linked(fake_home) == [True, True, False]
+    assert linked(fake_home) == [True] and not os.path.lexists(fake_home / ".other" / "skills" / "kit-canary")
 
 
 # ---------------------------------------------------------------- profile
@@ -326,13 +326,13 @@ def test_profile_switch_writes_choice_and_shows_plan(nak, fake_repo, fake_home):
     assert out.splitlines()[0] == "Profile is now web (was default)."
     assert "+ create   lib-skill" in out and "- remove   kit-canary" in out
     assert "nak profile default switches back" in out
-    assert linked(fake_home) == [True, True, True]        # profile alone doesn't touch agent folders
+    assert linked(fake_home) == [True]        # profile alone doesn't touch agent folders
     assert j(nak, "list")[1]["data"]["profile"] == "web"
 
     assert nak("apply", "--yes")[0] == 0
-    assert linked(fake_home) == [False] * 3 and linked(fake_home, "lib-skill") == [True] * 3
+    assert linked(fake_home) == [False] and linked(fake_home, "lib-skill") == [True]
     assert nak("undo")[0] == 0                            # undo reverts links, not the choice
-    assert linked(fake_home) == [True] * 3 and linked(fake_home, "lib-skill") == [False] * 3
+    assert linked(fake_home) == [True] and linked(fake_home, "lib-skill") == [False]
     assert profile_file(fake_home).read_text() == "web\n"
 
 

@@ -37,7 +37,7 @@ def test_history_lists_applies_newest_first(world, fake_home):
     assert [r["id"] for r in rows] == [second["id"], first["id"]]
     assert rows[0]["linked"] == [f"cc-only → {(fake_home / '.claude' / 'skills').as_posix()}"]
     assert rows[0]["removed"] == [] and rows[0]["status"] == "applied"
-    assert len(rows[1]["linked"]) == 3                            # kit-canary into each agent
+    assert len(rows[1]["linked"]) == 1                            # kit-canary
     assert [r["undo_next"] for r in rows] == [True, False]
     assert rows[0]["when"][:4].isdigit() and "T" not in rows[0]["when"]
 
@@ -47,7 +47,7 @@ def test_history_shows_removals_and_undo(world, fake_home):
     ops.set_in_profile("kit-canary", False)
     ops.apply(ops.make_plan()[1])
     rows = ops.history()["entries"]
-    assert f"kit-canary → {(fake_home / '.agents' / 'skills').as_posix()}" in rows[0]["removed"] and len(rows[0]["removed"]) == 3
+    assert rows[0]["removed"] == [f"kit-canary → {(fake_home / '.claude' / 'skills').as_posix()}"]
     ops.undo()
     rows = ops.history()["entries"]
     assert rows[0]["status"] == "undone" and not rows[0]["undo_next"] and rows[1]["undo_next"]

@@ -1,4 +1,4 @@
-"""What a session would have (nak/core/contents.py), with fake agent programs."""
+"""What a session would have (nak/core/contents.py), with a fake claude program."""
 import json
 import os
 import sys
@@ -17,13 +17,6 @@ INIT = {"type": "system", "subtype": "init",
         "mcp_servers": [{"name": "claude.ai Gmail", "status": "connected", "source": "claudeai"},
                         {"name": "ctx", "status": "pending", "source": "user"}],
         "agents": ["Explore", "kit-reader"]}
-PROMPT = [{"type": "additional_tools", "tools": [
-              {"name": "functions", "tools": [{"name": "exec", "description": "Run.\n### `apply_patch`\nx\n### `view_image`\n"}]},
-              {"name": "clock", "tools": [{"name": "sleep"}]}]},
-          {"type": "message", "content": [{"text": "### Skill roots\n- `r0` = `C:/u/.agents/skills`\n- `r1` = `C:/u/.codex/skills/.system`\n"
-                                                   "- kit-canary: Test. (file: r0/kit-canary/SKILL.md)\n"
-                                                   "- find: (file: r0/find/SKILL.md)\n- imagegen: (file: r1/imagegen/SKILL.md)\n"}]}]
-
 
 @pytest.fixture
 def program(tmp_path, monkeypatch):
@@ -63,7 +56,7 @@ def test_claude_lists_everything_by_source(fake_repo, fake_home, program):
     (fake_home / ".claude" / "skills" / "mine").mkdir(parents=True)
     claude(program)
     d = ops.session_contents("claude")
-    assert d["complete"] and groups(d) == {
+    assert groups(d) == {
         "Skills from profile default": ("profile", ["kit-canary"]),
         "Your own skills (not in the profile)": ("yours", ["mine"]),
         "Skills from pack (a plugin or your claude.ai account)": ("account", ["docx"]),
@@ -103,41 +96,16 @@ def test_claude_that_says_nothing_is_an_error(fake_repo, program):
     assert e.value.code == "contents_failed"
 
 
-def codex(program, servers='[{"name": "ctx"}, {"name": "off", "enabled": False}]'):
-    return program("codex", f"record(args)\nout = {PROMPT!r} if 'debug' in args else {servers}\nprint(json.dumps(out))\n")
-
-
-def test_codex_lists_skills_tools_and_servers(fake_repo, program):
-    ops.apply(ops.make_plan()[1])
-    codex(program)
-    d = ops.session_contents("codex")
-    assert groups(d) == {
-        "Skills from profile default": ("profile", ["kit-canary"]),
-        "Your own skills in C:/u/.agents/skills (not in the profile)": ("yours", ["find"]),
-        "Skills built into Codex": ("agent", ["imagegen"]),
-        "Tools built into Codex": ("agent", ["apply_patch", "clock.sleep", "exec", "view_image"]),
-        "MCP servers": ("yours", ["ctx"])}
-
-
-def test_codex_changed_format_is_an_error(fake_repo, program):
-    ops.apply(ops.make_plan()[1])
-    program("codex", "print('hello')\n")
+def test_not_installed_is_an_error(fake_repo, monkeypatch):
+    monkeypatch.setenv("PATH", "")
     with pytest.raises(CoreError) as e:
-        ops.session_contents("codex")
-    assert e.value.code == "contents_failed"
-
-
-def test_an_agent_that_cannot_say_shows_only_the_profile(fake_repo):
-    ops.apply(ops.make_plan()[1])
-    d = ops.session_contents("antigravity")
-    assert not d["complete"] and groups(d) == {"Skills from profile default": ("profile", ["kit-canary"])}
-    assert "can't list" in d["notes"][0]
+        ops.session_contents("claude")
+    assert e.value.code == "not_installed"
 
 
 def test_refusals(fake_repo):
     write_profile(fake_repo, "web", "kit-canary")
-    for agent, profile, code in (("claude", "nope", "unknown_profile"), ("nobody", None, "unknown_agent"),
-                                 ("codex", "web", "session_unsupported")):
+    for agent, profile, code in (("claude", "nope", "unknown_profile"), ("nobody", None, "unknown_agent")):
         with pytest.raises(CoreError) as e:
             ops.session_contents(agent, profile)
         assert e.value.code == code
@@ -147,18 +115,17 @@ def test_cli(fake_repo, nak, program):
     claude(program)
     code, out, _ = nak("run", "claude", "--contents")
     assert code == 0 and out.startswith("Skills from profile default (1)\n  kit-canary\n")
-    assert json.loads(nak("run", "claude", "--contents", "--json")[1])["data"]["complete"]
+    assert json.loads(nak("run", "claude", "--contents", "--json")[1])["data"]["groups"]
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_the_real_agent_lists_its_session(agent, real_env, monkeypatch, tmp_path):
-    """The real CLI, with an empty profile (so nothing has to be linked for Codex)."""
+def test_the_real_agent_lists_its_session(real_env, monkeypatch, tmp_path):
+    """The real CLI, with an empty profile (so nothing of this repo is in it)."""
     import shutil
     for k, v in real_env.items():
         monkeypatch.setenv(k, v)
-    if shutil.which(agent) is None:
-        pytest.skip(f"{agent} isn't installed")
+    if shutil.which("claude") is None:
+        pytest.skip("claude isn't installed")
     repo = tmp_path / "live-repo"
     (repo / "core").mkdir(parents=True)
     (repo / "profiles").mkdir()
@@ -167,7 +134,6 @@ def test_the_real_agent_lists_its_session(agent, real_env, monkeypatch, tmp_path
     monkeypatch.setenv("NAK_REPO", str(repo))
     monkeypatch.setenv("NAK_HOME", str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)
-    d = ops.session_contents(agent)
-    title = {"claude": "Tools built into Claude Code", "codex": "Tools built into Codex"}[agent]
-    tools = {g["title"]: g["items"] for g in d["groups"]}[title]
-    assert ("Read" if agent == "claude" else "apply_patch") in tools, d
+    d = ops.session_contents("claude")
+    tools = {g["title"]: g["items"] for g in d["groups"]}["Tools built into Claude Code"]
+    assert "Read" in tools, d

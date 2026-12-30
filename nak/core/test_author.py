@@ -124,14 +124,14 @@ def test_new_hook_enable_shows_in_plan(fake_repo, nak):
     assert d["data"]["changed"] and "enabled: false" in (fake_repo / "hooks" / "hooks.yaml").read_text()
 
 
-def test_new_hook_sh_and_options(fake_repo, nak):
-    code, d = j(nak, "new", "hook", "fmt", "--event", "after-edit", "--lang", "sh", "--agents", "claude,codex",
-                "--match", "codex=^apply_patch$", "--timeout", "10")
+def test_new_hook_sh_and_options(two_agents, fake_repo, nak):
+    code, d = j(nak, "new", "hook", "fmt", "--event", "after-edit", "--lang", "sh", "--agents", "claude,other",
+                "--match", "other=^Edit$", "--timeout", "10")
     assert code == 0, d
     import yaml
     entry = yaml.safe_load((fake_repo / "hooks" / "hooks.yaml").read_text())["fmt"]
-    assert entry == {"event": "after-edit", "script": "fmt.sh", "match": {"codex": "^apply_patch$"},
-                     "agents": ["claude", "codex"], "timeout": 10, "enabled": False}
+    assert entry == {"event": "after-edit", "script": "fmt.sh", "match": {"other": "^Edit$"},
+                     "agents": ["claude", "other"], "timeout": 10, "enabled": False}
     assert (fake_repo / "hooks" / "fmt.sh").read_text().startswith("#!/usr/bin/env bash")
 
 
@@ -166,14 +166,14 @@ def test_toggle_usage_errors(fake_repo, nak):
 
 # ---------------------------------------------------------------- nak new mcp
 
-def test_new_mcp_command_server(fake_repo, nak):
+def test_new_mcp_command_server(two_agents, fake_repo, nak):
     code, d = j(nak, "new", "mcp", "ctx", "--command", "npx", "--arg=-y", "--arg", "@upstash/context7-mcp",
-                "--env-var", "CONTEXT7_KEY", "--approve", "--agents", "claude,codex")
+                "--env-var", "CONTEXT7_KEY", "--approve", "--agents", "claude,other")
     assert code == 0, d
     import yaml
     data = yaml.safe_load((fake_repo / "mcp.yaml").read_text())
     assert data["ctx"] == {"command": "npx", "args": ["-y", "@upstash/context7-mcp"], "env_vars": ["CONTEXT7_KEY"],
-                           "approve": True, "agents": ["claude", "codex"]}
+                           "approve": True, "agents": ["claude", "other"]}
     assert (fake_repo / "mcp.yaml").read_text().startswith("# MCP servers")
     code, out, _ = nak("plan", "--json")
     assert "ctx" in out
@@ -223,7 +223,7 @@ def test_author_claude_gets_the_skill_for_one_session(fake_repo, launched):
     from pathlib import Path
     from nak.core import bundled, ops
     d = ops.author("skill", "deploy-check", "claude", brief='checks a "deploy" 100%')
-    assert d["skill_loaded"] and d["skill"] == "nak-author" and d["add"] == ["nak-author"]
+    assert d["skill"] == "nak-author" and d["add"] == ["nak-author"]
     (cmd, cwd), = launched
     assert cmd[0] == "/bin/claude" and "--add-dir" in cmd and Path(cwd) == fake_repo
     prompt = cmd[-1]
@@ -236,20 +236,11 @@ def test_author_claude_gets_the_skill_for_one_session(fake_repo, launched):
     assert planmod._inside(planmod.read_entry(link, fake_repo).target, bundled.bundled_dir())
 
 
-@pytest.mark.parametrize("agent,head", [("codex", ["codex"]), ("antigravity", ["agy", "--prompt-interactive"])])
-def test_author_other_agents_read_the_guide(fake_repo, nak, agent, head):
-    code, d = j(nak, "author", "mcp", "ctx", "--agent", agent, "--dry-run")
-    assert code == 0, d
-    cmd = d["data"]["command"]
-    assert cmd[:-1] == head and not d["data"]["skill_loaded"]
-    assert cmd[-1].startswith("Run `nak guide nak-author mcp` and follow what it prints to add an MCP server")
-
-
 def test_author_scout_topics(fake_repo, nak):
     code, d = j(nak, "author", "fork", "some-skill", "--dry-run")
     assert d["data"]["skill"] == "skill-scout" and "fork the downloaded skill into core/ some-skill" in d["data"]["prompt"]
-    code, d = j(nak, "author", "find", "--brief", "commit messages", "--dry-run", "--agent", "codex")
-    assert d["data"]["prompt"].startswith("Run `nak guide skill-scout` and follow")
+    code, d = j(nak, "author", "find", "--brief", "commit messages", "--dry-run")
+    assert d["data"]["prompt"].startswith("Use the skill-scout skill to ")
     code, d = j(nak, "author", "patch", "--dry-run")
     assert code == 1 and d["error"]["code"] == "needs_name"
     code, d = j(nak, "author", "skill", "--agent", "nobody", "--dry-run")

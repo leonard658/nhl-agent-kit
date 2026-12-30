@@ -3,7 +3,6 @@
 import json
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -14,8 +13,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class FakeCLI:
-    """Plays claude / codex / agy: records each command and changes the files their real
-    CLIs change, so nak's 'what's there now' reads see the result."""
+    """Plays claude: records each command and changes the files the real CLI changes, so nak's 'what's there now' reads see the result."""
     def __init__(self, home: Path):
         self.home, self.calls, self.envs, self.fail = home, [], [], None
 
@@ -37,10 +35,6 @@ class FakeCLI:
             self._json(self.home / ".claude" / "settings.json", ["enabledPlugins", rest[2]], True)
         elif cli == "claude" and rest[:2] == ["plugin", "uninstall"]:
             self._json(self.home / ".claude" / "settings.json", ["enabledPlugins", rest[2]], None)
-        elif cli == "agy" and rest[:2] == ["plugin", "install"]:
-            (self.home / ".gemini" / "config" / "plugins" / Path(rest[2]).name).mkdir(parents=True)
-        elif cli == "agy" and rest[:2] == ["plugin", "uninstall"]:
-            (self.home / ".gemini" / "config" / "plugins" / rest[2]).rmdir()
         return subprocess.CompletedProcess(argv, 0, "ok", "")
 
     @staticmethod
@@ -78,7 +72,7 @@ def j(nak, *a):
     return code, json.loads(out)
 
 
-def test_each_agent_gets_the_server_its_way(fake_repo, fake_home, cli, nak):
+def test_server_added_through_the_cli(fake_repo, fake_home, cli, nak):
     setup_mcp(fake_repo, ECHO)
     code, body = j(nak, "plan")
     assert [(c["agent"], c["kind"], c["name"], c["action"]) for c in body["data"]["commands"]] == \
@@ -92,11 +86,6 @@ def test_each_agent_gets_the_server_its_way(fake_repo, fake_home, cli, nak):
     assert json.loads(add[6]) == {"type": "stdio", "command": Path(sys.executable).as_posix(), "args": [script]}
     s = json.loads((fake_home / ".claude" / "settings.json").read_text())
     assert s["permissions"]["allow"] == ["mcp__kit-echo"]                       # approve
-    c = tomllib.loads((fake_home / ".codex" / "config.toml").read_text())
-    assert c["mcp_servers"]["kit-echo"] == {"command": Path(sys.executable).as_posix(), "args": [script],
-                                            "default_tools_approval_mode": "approve"}
-    a = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text())
-    assert a["mcpServers"]["kit-echo"] == {"command": Path(sys.executable).as_posix(), "args": [script]}
     assert j(nak, "plan")[1]["data"]["commands"] == []                          # applied: nothing left
 
 
@@ -106,7 +95,7 @@ def test_undo_runs_the_inverse_command(fake_repo, fake_home, cli, nak):
     assert nak("undo")[0] == 0
     assert cli.calls[-1] == ["claude", "mcp", "remove", "--scope", "user", "kit-echo"]
     assert "kit-echo" not in json.loads((fake_home / ".claude" / ".claude.json").read_text())["mcpServers"]
-    assert not (fake_home / ".codex" / "config.toml").exists()
+    assert not (fake_home / ".claude" / "settings.json").exists()
     assert not commands.owned_file().exists()
 
 
@@ -121,8 +110,6 @@ def test_removed_from_repo_is_removed_and_changed_is_replaced(fake_repo, fake_ho
     (fake_repo / "mcp.yaml").unlink()
     nak("apply", "--yes")
     assert cli.calls[-1] == ["claude", "mcp", "remove", "--scope", "user", "kit-echo"]
-    assert "mcp_servers" not in (fake_home / ".codex" / "config.toml").read_text() \
-        if (fake_home / ".codex" / "config.toml").exists() else True
 
 
 def test_server_of_the_users_is_a_conflict(fake_repo, fake_home, cli, nak):
@@ -139,21 +126,18 @@ def test_failed_command_stops_and_undo_reverts_the_rest(fake_repo, fake_home, cl
     cli.fail = "add-json"
     code, out, err = nak("apply", "--yes")
     assert code == 1 and "failed" in err
-    assert (fake_home / ".codex" / "config.toml").is_file()                     # files before commands were written
+    assert (fake_home / ".claude" / "settings.json").is_file()                   # files before commands were written
     cli.fail = None
     assert nak("undo")[0] == 0
-    assert not (fake_home / ".codex" / "config.toml").exists()
+    assert not (fake_home / ".claude" / "settings.json").exists()
 
 
-def test_tokens_are_names_and_antigravity_skips_them(fake_repo, fake_home, cli, nak):
+def test_tokens_are_names(fake_repo, fake_home, cli, nak):
     setup_mcp(fake_repo, "gh:\n  url: https://example.com/mcp\n  token_env: GH_PAT\n  tools: [search]\n")
     code, out, err = nak("apply", "--yes")
-    assert "can't take a token" in err
+    assert code == 0 and "can't limit an MCP server's tools" in out
     spec = json.loads(cli.calls[0][6])
     assert spec == {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${GH_PAT}"}}
-    c = tomllib.loads((fake_home / ".codex" / "config.toml").read_text())["mcp_servers"]["gh"]
-    assert c == {"url": "https://example.com/mcp", "bearer_token_env_var": "GH_PAT", "enabled_tools": ["search"]}
-    assert not (fake_home / ".gemini" / "config" / "mcp_config.json").exists()
 
 
 @pytest.mark.parametrize("text,msg", [
@@ -176,11 +160,6 @@ def test_session_mcp(fake_repo, cli, nak):
     code, body = j(nak, "run", "claude", "--profile", "with-mcp", "--dry-run")
     cmd = body["data"]["command"]
     assert code == 0 and cmd[cmd.index("--mcp-config") + 1].endswith("mcp.json")
-    code, body = j(nak, "run", "codex", "--profile", "with-mcp", "--dry-run")
-    assert any(a.startswith("mcp_servers.kit-echo.command=") for a in body["data"]["command"])
-    assert 'mcp_servers.kit-echo.default_tools_approval_mode="approve"' in body["data"]["command"]
-    code, body = j(nak, "run", "antigravity", "--profile", "with-mcp", "--dry-run")
-    assert body["error"]["code"] == "session_unsupported"
     (fake_repo / "profiles" / "bad.toml").write_text('skills = []\nmcp = ["nope"]\n')
     assert j(nak, "run", "claude", "--profile", "bad", "--dry-run")[1]["error"]["code"] == "unknown_mcp"
 
@@ -201,9 +180,6 @@ def test_session_mcp_file_written_on_start(fake_repo, cli, fake_home, monkeypatc
 PLUGINS = '''[claude]
 marketplaces = { kit-market = "C:/somewhere/kit-market" }
 plugins = ["kit-plugin@kit-market"]
-
-[antigravity]
-plugins = ["C:/somewhere/kit-plugin"]
 '''
 
 
@@ -213,40 +189,33 @@ def test_plugins_installed_and_undone(fake_repo, fake_home, cli, nak):
     assert code == 0, out + err
     assert ["claude", "plugin", "marketplace", "add", "C:/somewhere/kit-market"] in cli.calls
     assert ["claude", "plugin", "install", "kit-plugin@kit-market"] in cli.calls
-    assert not [c for c in cli.calls if c[0] == "agy"]          # agy can't be redirected: see below
     assert cli.calls.index(["claude", "plugin", "marketplace", "add", "C:/somewhere/kit-market"]) < \
         cli.calls.index(["claude", "plugin", "install", "kit-plugin@kit-market"])     # marketplace first
     assert json.loads(nak("plan", "--json")[1])["data"]["commands"] == []
     nak("undo")
     assert cli.calls[-1] == ["claude", "plugin", "marketplace", "remove", "kit-market"]   # reverse order
-    assert not [c for c in cli.calls if c[0] == "agy"]
 
 
-def test_agy_plugin_never_runs_with_nak_home(fake_repo, fake_home, cli, nak):
-    """`agy plugin install` ignores NAK_HOME and writes the real ~/.gemini (it once installed a
-    fixture plugin there during a live run), so with NAK_HOME set it's a conflict, never run."""
-    (fake_repo / "plugins.toml").write_text('[antigravity]\nplugins = ["C:/somewhere/kit-plugin"]\n')
-    code, body = j(nak, "plan")
-    assert body["data"]["commands"] == []
-    [c] = body["data"]["cmd_conflicts"]
-    assert (c["agent"], c["kind"], c["name"]) == ("antigravity", "plugin", "kit-plugin")
-    assert "can't be pointed at NAK_HOME" in c["message"]
+def test_a_dropped_agents_plugins_are_forgotten_not_touched(fake_repo, fake_home, cli, nak):
+    """An agent that left targets.toml: nak can't see what it has, so it runs nothing."""
+    f = commands.owned_file()
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps({"gone:plugin:p@m": {"hash": "x", "add": [["gone", "add"]], "remove": [["gone", "rm"]],
+                                                 "env": {}}}))
     code, out, err = nak("apply", "--yes")
     assert code == 0, out + err
-    assert "can't be pointed at NAK_HOME" in out
-    assert cli.calls == []
-    assert not commands.owned_file().exists()                    # nothing recorded as added
+    assert cli.calls == [] and not f.exists()
 
 
 def test_a_command_that_would_reach_the_real_home_is_refused(fake_home, cli):
-    """The last guard, for anything that gets past the plan (an old journal entry, a new CLI)."""
-    for env in ({}, {"CODEX_HOME": str(fake_home.parent / "elsewhere")}):
+    """An old journal entry, or a new agent whose CLI can't be pointed at NAK_HOME."""
+    for env in ({}, {"CLAUDE_CONFIG_DIR": str(fake_home.parent / "elsewhere")}):
         with pytest.raises(commands.CommandError) as e:
-            commands._run_all([["agy", "plugin", "install", "x"]], env)
+            commands._run_all([["claude", "plugin", "install", "x"]], env)
         assert e.value.code == "real_home"
     assert cli.calls == []
-    commands._run_all([["codex", "plugin", "add", "p@m"]], {"CODEX_HOME": str(fake_home / ".codex")})
-    assert cli.calls == [["codex", "plugin", "add", "p@m"]]
+    commands._run_all([["claude", "plugin", "install", "p@m"]], {"CLAUDE_CONFIG_DIR": str(fake_home / ".claude")})
+    assert cli.calls == [["claude", "plugin", "install", "p@m"]]
 
 
 def test_without_nak_home_every_command_may_run(monkeypatch):
@@ -273,7 +242,6 @@ def test_ops_plugins_rows(fake_repo, fake_home):
     assert rows[("claude", "marketplace", "kit-market")]["status"] == "pending"
     assert rows[("claude", "plugin", "kit-plugin@kit-market")]["status"] == "pending"
     assert rows[("claude", "plugin", "kit-plugin@kit-market")]["add"] == ["claude plugin install kit-plugin@kit-market"]
-    assert rows[("antigravity", "plugin", "kit-plugin")]["status"] == "blocked"   # agy can't be redirected
     d = fake_home / ".claude"
     (d / "plugins").mkdir(parents=True)
     (d / "plugins" / "known_marketplaces.json").write_text('{"kit-market": {}}')

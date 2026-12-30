@@ -2,7 +2,7 @@
 
 Each agent's `auth` command in targets.toml reports sign-in without calling a model:
 exit 0 means signed in, anything else means not. Signing in is optional: nak links
-skills for every agent either way; this only tells you (and the TUI's Agents tab, and
+skills for every agent either way; this only tells you (and the TUI's Launch tab, and
 the live checks) which agents can actually run right now.
 """
 from __future__ import annotations
@@ -52,9 +52,7 @@ def agent_status(agent: Agent, env: dict | None = None, timeout: float = TIMEOUT
     base = dict(id=agent.id, name=agent.name, cli=agent.cli)
     if exe is None:
         return AgentStatus(**base, installed=False, signed_in=None, detail=f"`{agent.cli}` not found on PATH")
-    auth = agent.config.get("auth")
-    if not auth:
-        return AgentStatus(**base, installed=True, signed_in=None, detail="no auth command in targets.toml")
+    auth = agent.config["auth"]
     cmd = shlex.split(auth)
     tool = shutil.which(cmd[0], path=env.get("PATH"))
     if tool is None:

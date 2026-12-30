@@ -31,38 +31,24 @@ def test_claude_json_merged_key_by_key(fake_repo, fake_home, nak):
     assert s.read_bytes() == before
 
 
-def test_codex_toml_into_the_block(fake_repo, fake_home, nak):
-    perms(fake_repo, "codex.toml", 'approval_policy = "on-request"\n')
-    code, out, err = nak("apply", "--yes")
-    t = (fake_home / ".codex" / "config.toml").read_text()
-    # a top-level key in nak's block would land in the previous table: nak puts it first
-    assert tomllib.loads(t)["approval_policy"] == "on-request", t
-
-
 def test_prompt_keys_refused(fake_repo, nak):
-    perms(fake_repo, "codex.toml", 'model_instructions_file = "x.md"\n')
-    code, out, err = nak("plan")
-    assert code == 1 and "would replace Codex's built-in system prompt" in err
-    (fake_repo / "permissions" / "codex.toml").unlink()
     perms(fake_repo, "claude.json", '{"outputStyle": "evil"}')
     code, out, err = nak("plan")
-    assert code == 1 and "outputStyle" in err
+    assert code == 1 and "outputStyle" in err and "would replace Claude Code's built-in system prompt" in err
 
 
-def test_antigravity_permissions_not_merged(fake_repo, nak):
-    perms(fake_repo, "antigravity.json", "{}")
-    code, out, err = nak("plan")
-    assert code == 0 and "not merged" in err
-
-
-def test_wrong_format_and_bad_file(fake_repo, nak):
+def test_a_file_no_agent_reads_is_said_not_merged(fake_repo, nak):
     perms(fake_repo, "claude.toml", "a = 1\n")
+    perms(fake_repo, "gone.json", "{}")
     code, out, err = nak("plan")
-    assert code == 1 and "takes permissions as a .json object" in err
-    (fake_repo / "permissions" / "claude.toml").unlink()
-    perms(fake_repo, "claude.json", "{broken")
-    code, out, err = nak("plan")
-    assert code == 1 and "claude.json" in err
+    assert code == 0 and "permissions/claude.toml is ignored" in err and "permissions/gone.json is ignored" in err
+
+
+def test_bad_file(fake_repo, nak):
+    for text in ("{broken", "[]"):
+        perms(fake_repo, "claude.json", text)
+        code, out, err = nak("plan")
+        assert code == 1 and "claude.json" in err
 
 
 # ---------------------------------------------------------------- .toml profiles
@@ -107,34 +93,6 @@ def test_deprecate_edits_toml_profile(fake_repo, nak):
     assert tomllib.loads(t) == {"skills": ["new-one"], "tools": ["read"]} and t.startswith("# mine\n")
     code, out, _ = nak("restore", "kit-canary", "--json")
     assert tomllib.loads((fake_repo / "profiles" / "lean.toml").read_text())["skills"] == ["new-one", "kit-canary"]
-
-
-def test_codex_top_level_key_never_lands_in_users_last_table(fake_repo, fake_home, nak):
-    c = fake_home / ".codex" / "config.toml"
-    c.parent.mkdir(parents=True)
-    user = 'model = "gpt-6-astra"\n\n[windows]\nsandbox = "elevated"\n'
-    c.write_text(user)
-    perms(fake_repo, "codex.toml", 'approval_policy = "on-request"\n\n[sandbox_workspace_write]\nnetwork_access = false\n')
-    (fake_repo / "builtins.toml").write_text('[codex]\ndisable = ["imagegen"]\n')
-    assert nak("apply", "--yes")[0] == 0
-    t = tomllib.loads(c.read_text())
-    assert t["approval_policy"] == "on-request" and t["windows"] == {"sandbox": "elevated"}
-    assert t["sandbox_workspace_write"] == {"network_access": False} and t["model"] == "gpt-6-astra"
-    assert t["skills"]["config"] == [{"name": "imagegen", "enabled": False}]
-    (fake_repo / "permissions" / "codex.toml").unlink()
-    (fake_repo / "builtins.toml").unlink()
-    assert nak("apply", "--yes")[0] == 0
-    assert c.read_text() == user
-
-
-def test_codex_same_key_as_user_is_a_conflict(fake_repo, fake_home, nak):
-    c = fake_home / ".codex" / "config.toml"
-    c.parent.mkdir(parents=True)
-    c.write_text('approval_policy = "never"\n')
-    perms(fake_repo, "codex.toml", 'approval_policy = "on-request"\n')
-    code, out, _ = nak("plan", "--json")
-    assert any("already set" in x["message"] for x in json.loads(out)["data"]["file_conflicts"])
-
 
 
 def test_deprecate_refuses_a_toml_list_it_cannot_edit_safely(fake_repo, nak):

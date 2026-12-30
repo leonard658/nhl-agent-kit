@@ -4,10 +4,9 @@
      among them (no updates, removals or conflicts), so it can't disturb anything already
      there. The default profile's other skills (help) come along and are undone too.
   2. Shows the plan and asks (or --yes), then applies it.
-  3. Asks each installed agent for the kit canary check from an empty temp folder and
-     proves from its event stream that the skill came from its user-scope folder
-     (rules in nak/liveproof.py).
-  4. Always runs nak undo, then checks no agent sees the skill any more and the agent
+  3. Asks the agent for the kit canary check from an empty temp folder and proves from its
+     event stream that the skill came from its user-scope folder (rules in nak/liveproof.py).
+  4. Always runs nak undo, then checks the agent doesn't see the skill any more and the agent
      skills folders match the snapshot taken before apply (names, link targets, contents).
 
 Signing in is optional: agents that aren't installed or signed in (per their `auth`
@@ -15,15 +14,13 @@ command in targets.toml) are skipped, and the check passes if every agent it cou
 passed and at least one did. --require-all makes a skipped agent a failure.
 
 Writes to the real home (that is the point), but only what nak undo removes again.
-Agents keep their own sign-in; Codex runs with a scratch CODEX_HOME so ~/.codex isn't
-written. Exit code 0 only if every check passed.
+The agent keeps its own sign-in. Exit code 0 only if every check passed.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -36,6 +33,7 @@ from nak.core import status as statusmod
 SKILL = "kit-canary"
 PROMPT = "run the kit canary check"
 MARKER = "KIT-CANARY-OK kit-canary v1"
+PROOFS = {"claude": lambda prompt, cwd, env: liveproof.claude(prompt, cwd, env)}     # agent id -> run a prompt there
 
 
 class Checks:
@@ -78,39 +76,23 @@ def snapshot(folder: Path) -> dict[str, str]:
 
 def prove(agent_id: str, folder: Path, cwd: Path, repo: Path, installed: bool, check: Checks, logs: Path):
     env = liveproof.agent_env(dict(os.environ), cwd, repo)
-    skill_md = folder / SKILL / "SKILL.md"
     tag = f"{agent_id}-{'on' if installed else 'off'}"
-    scratch = None
     try:
-        if agent_id == "claude":
-            ev = liveproof.claude(PROMPT, cwd, env)
-        elif agent_id == "antigravity":
-            ev = liveproof.antigravity(PROMPT, cwd, env, skill_md)
-        elif agent_id == "codex":
-            with liveproof.codex_home(paths.home() / ".codex") as scratch:
-                ev = liveproof.codex(PROMPT, cwd, {**env, "CODEX_HOME": str(scratch)}, skill_md, folder)
-        else:
-            check.note(f"{agent_id}: no live proof written for this agent yet; skipped")
-            return False
+        ev = PROOFS[agent_id](PROMPT, cwd, env)
     except liveproof.AgentMissing as e:
         check(False, f"{agent_id}: can't run", e)
         return False
-    finally:
-        if scratch:
-            shutil.rmtree(scratch, ignore_errors=True)       # holds a copy of the sign-in
     (logs / f"{tag}.jsonl").write_text(ev.raw, encoding="utf-8")
     touched = any(liveproof.mentions_repo(args, repo) for _, args in ev.tool_calls)
     if installed:
-        if ev.delivered is not None:
-            check(ev.delivered, f"{agent_id}: lists {SKILL} from {folder}")
+        check(ev.delivered, f"{agent_id}: lists {SKILL} from {folder}")
         check(ev.triggered, f"{agent_id}: loaded {SKILL} from its skill folder",
               "" if ev.triggered else [n for n, _ in ev.tool_calls][:5])
         check(not touched, f"{agent_id}: no tool call touched the repo")
         return check(MARKER in ev.reply, f"{agent_id}: replied with the marker", ev.reply.strip()[:60]) \
             and ev.triggered and not touched
     else:
-        if ev.delivered is not None:
-            check(not ev.delivered, f"{agent_id} after undo: {SKILL} no longer listed")
+        check(not ev.delivered, f"{agent_id} after undo: {SKILL} no longer listed")
         check(not ev.triggered, f"{agent_id} after undo: didn't load {SKILL} from a skill folder")
         if MARKER in ev.reply:
             check(touched, f"{agent_id} after undo: printed the marker only by reading the repo itself")

@@ -1,9 +1,7 @@
-"""Retiring and restoring skills and agents. Never deletes anything.
+"""Retiring and restoring skills. Never deletes anything.
 
     retire.deprecate(st, "old-skill", reason="...", replaced_by="new-skill")
     retire.restore(st, "old-skill")
-    retire.deprecate_agent(st, "someagent", reason="...")
-    retire.restore_agent(st, "someagent")
 
 A retired skill moves from <where>/<skill>/ to deprecated/<where>/<skill>/ (core/,
 agents/<a>/ or vendor/<o>/, category folders included) with a DEPRECATED.md beside its
@@ -18,9 +16,7 @@ SKILL.md; category folders it leaves empty are removed:
     ---
 
 Profiles that listed it get the replacement instead (if given and not already there),
-or lose the line. Its links go on the next nak apply. A retired agent's folder
-agents/<a>/ moves to deprecated/agents/<a>/, and its [a] section leaves targets.toml;
-the section's text is kept in that folder's DEPRECATED.md so restore can put it back.
+or lose the line. Its links go on the next nak apply.
 These are repo edits: commit them yourself.
 """
 from __future__ import annotations
@@ -240,86 +236,3 @@ def restore(st: State, name: str) -> dict:
                     _edit_toml_skills(t, None, name, skills + [name])
                     readded.append(p)
     return {"skill": name, "to": back.as_posix(), "profiles": readded, "info": info}
-
-
-# ---------------------------------------------------------------- agents
-
-def _section_span(text: str, agent: str) -> tuple[int, int] | None:
-    """[start, end) line indexes of the [agent] table, through the blank lines after it."""
-    lines = text.splitlines()
-    head = re.compile(rf"^\[\s*{re.escape(agent)}\s*\]\s*(#.*)?$")
-    start = next((i for i, l in enumerate(lines) if head.match(l)), None)
-    if start is None:
-        return None
-    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^\[", lines[i])), len(lines))
-    return start, end
-
-
-def deprecate_agent(st: State, agent: str, reason: str | None = None, today: date | None = None) -> dict:
-    from nak.core import plan as planmod
-    if agent not in st.agents:
-        raise RetireError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(st.agents)})")
-    if len(st.agents) == 1:
-        raise RetireError("last_agent", "it's the only agent in targets.toml")
-    tf = st.repo / "targets.toml"
-    text = tf.read_text(encoding="utf-8")
-    span = _section_span(text, agent)
-    if span is None:
-        raise RetireError("bad_targets", f"couldn't find a [{agent}] line in targets.toml")
-    lines = text.splitlines()
-    section = "\n".join(lines[span[0]:span[1]]).rstrip("\n") + "\n"
-    new = "\n".join(lines[:span[0]] + lines[span[1]:]).rstrip("\n") + "\n"
-    before, after = tomllib.loads(text), tomllib.loads(new)
-    if agent in after or {k: v for k, v in before.items() if k != agent} != after:
-        raise RetireError("bad_targets", f"removing [{agent}] would change other agents; edit targets.toml by hand")
-    src, dest = st.repo / "agents" / agent, st.repo / "deprecated" / "agents" / agent
-    moved = src.exists()
-    with planmod.lock():
-        if dest.exists():
-            raise RetireError("exists", f"deprecated/agents/{agent} already exists")
-        if moved:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dest))
-        else:
-            dest.mkdir(parents=True)
-        meta = {"date": (today or date.today()).isoformat(), "reason": (reason or "").strip() or None,
-                "kind": "agent", "from": f"agents/{agent}"}
-        body = (f"# {agent} is retired\n\nIts targets.toml section, which `nak restore --agent {agent}` puts back:\n\n"
-                f"```toml\n{section}```\n")
-        (dest / DEPRECATED_MD).write_text(_front(meta, body), encoding="utf-8")
-        tmp = tf.with_name(".targets.toml.nak-tmp")
-        tmp.write_text(new, encoding="utf-8")
-        os.replace(tmp, tf)
-    return {"agent": agent, "moved": moved, "to": f"deprecated/agents/{agent}",
-            "section": section}
-
-
-def restore_agent(st: State, agent: str) -> dict:
-    from nak.core import plan as planmod
-    if agent in st.agents:
-        raise RetireError("not_deprecated", f"'{agent}' is in targets.toml")
-    folder = st.repo / "deprecated" / "agents" / agent
-    md = folder / DEPRECATED_MD
-    if not md.is_file():
-        raise RetireError("unknown_agent", f"no retired agent '{agent}' (deprecated/agents/{agent}/DEPRECATED.md)")
-    m = re.search(r"```toml\n(.*?)```", md.read_text(encoding="utf-8").replace("\r\n", "\n"), re.S)
-    if not m:
-        raise RetireError("bad_deprecated", f"{md} has no targets.toml section to put back")
-    section = m.group(1)
-    tf = st.repo / "targets.toml"
-    new = tf.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + section
-    if agent not in tomllib.loads(new):
-        raise RetireError("bad_deprecated", f"the saved section doesn't define [{agent}]")
-    dest = st.repo / "agents" / agent
-    with planmod.lock():
-        if dest.exists():
-            raise RetireError("exists", f"agents/{agent} already exists")
-        md.unlink()
-        if any(folder.iterdir()):
-            shutil.move(str(folder), str(dest))
-        else:
-            folder.rmdir()
-        tmp = tf.with_name(".targets.toml.nak-tmp")
-        tmp.write_text(new, encoding="utf-8")
-        os.replace(tmp, tf)
-    return {"agent": agent, "to": f"agents/{agent}" if dest.exists() else None}

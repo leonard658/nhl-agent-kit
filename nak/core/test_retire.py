@@ -1,6 +1,5 @@
-"""nak deprecate / nak restore, for skills and whole agents."""
+"""nak deprecate / nak restore."""
 import json
-import tomllib
 
 import pytest
 
@@ -126,56 +125,11 @@ def test_restore_refusals(repo, nak):
     assert (repo / "deprecated" / "core" / "old-skill" / "SKILL.md").is_file()
 
 
-# ---------------------------------------------------------------- agents
-
-def test_deprecate_and_restore_agent(repo, nak, fake_home):
-    targets_before = (repo / "targets.toml").read_text(encoding="utf-8")
-    add(repo, "agents/antigravity/ag-thing")
-    assert nak("apply", "--yes")[0] == 0
-    code, body = j(nak, "deprecate", "--agent", "antigravity", "--reason", "not using it")
-    assert code == 0, body
-    t = tomllib.loads((repo / "targets.toml").read_text(encoding="utf-8"))
-    assert "antigravity" not in t and t == {k: v for k, v in tomllib.loads(targets_before).items() if k != "antigravity"}
-    assert (repo / "deprecated" / "agents" / "antigravity" / "ag-thing" / "SKILL.md").is_file()
-    assert not (repo / "agents" / "antigravity").exists()
-    md = (repo / "deprecated" / "agents" / "antigravity" / "DEPRECATED.md").read_text()
-    assert "[antigravity]" in md and 'cli          = "agy"' in md and "not using it" in md
-    st = state.load()
-    assert not st.errors and "ag-thing" in st.deprecated
-    code, out, _ = nak("plan")                          # its links are now orphans; --prune removes them
-    assert "nak sync --prune" in out
-    code, body = j(nak, "plan", "--prune")
-    assert any(c["action"] == "remove" and "gemini" in c["path"] for c in body["data"]["changes"])
-
-    code, body = j(nak, "restore", "--agent", "antigravity")
-    assert code == 0, body
-    assert tomllib.loads((repo / "targets.toml").read_text(encoding="utf-8")) == tomllib.loads(targets_before)
-    assert (repo / "agents" / "antigravity" / "ag-thing" / "SKILL.md").is_file()
-    assert not (repo / "deprecated" / "agents" / "antigravity").exists()
-
-
-def test_agent_without_folder(repo, nak):
-    assert j(nak, "deprecate", "--agent", "codex")[0] == 0
-    assert (repo / "deprecated" / "agents" / "codex" / "DEPRECATED.md").is_file()
-    assert j(nak, "restore", "--agent", "codex")[0] == 0
-    assert "codex" in tomllib.loads((repo / "targets.toml").read_text(encoding="utf-8"))
-    assert not (repo / "agents" / "codex").exists() and not (repo / "deprecated" / "agents" / "codex").exists()
-
-
-def test_agent_refusals(repo, nak):
-    assert j(nak, "deprecate", "--agent", "zz")[1]["error"]["code"] == "unknown_agent"
-    assert j(nak, "restore", "--agent", "claude")[1]["error"]["code"] == "not_deprecated"
-    assert j(nak, "restore", "--agent", "zz")[1]["error"]["code"] == "unknown_agent"
-    j(nak, "deprecate", "--agent", "codex")
-    j(nak, "deprecate", "--agent", "antigravity")
-    assert j(nak, "deprecate", "--agent", "claude")[1]["error"]["code"] == "last_agent"
-
-
-def test_skill_and_agent_args_are_exclusive(repo, nak):
-    code, out, err = nak("deprecate", "old-skill", "--agent", "codex", "--reason", "x")
-    assert code == 2
-    code, out, err = nak("deprecate")
-    assert code == 2
+def test_a_skill_is_required(repo, nak):
+    for command in ("deprecate", "restore"):
+        with pytest.raises(SystemExit) as e:
+            nak(command)
+        assert e.value.code == 2
 
 
 def test_restore_never_duplicates_a_profile_line(repo, nak):
@@ -183,13 +137,3 @@ def test_restore_never_duplicates_a_profile_line(repo, nak):
     (repo / "profiles" / "default.txt").write_text("kit-canary\nold-skill\n")      # someone listed it again
     assert j(nak, "restore", "old-skill")[0] == 0
     assert (repo / "profiles" / "default.txt").read_text() == "kit-canary\nold-skill\n"
-
-
-def test_agent_with_subtable_refused(repo, nak):
-    """[codex.extra] belongs to codex but sits outside its [codex] block: removing only the block
-    would leave it behind, so nak refuses and leaves targets.toml alone."""
-    t = repo / "targets.toml"
-    t.write_text(t.read_text(encoding="utf-8") + "\n[codex.extra]\nk = 1\n", encoding="utf-8")
-    before = t.read_bytes()
-    rc, body = j(nak, "deprecate", "--agent", "codex")
-    assert rc == 1 and body["error"]["code"] == "bad_targets" and t.read_bytes() == before

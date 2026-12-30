@@ -1,3 +1,3 @@
 # Test fixture profile (phase 2): only the library probe. Switching to it from
-# default adds one skill and removes two, which only Claude Code can do for one session.
+# default adds one skill and hides two for that session.
 kit-library-probe

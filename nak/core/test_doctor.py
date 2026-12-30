@@ -2,7 +2,6 @@
 import json
 import subprocess
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
@@ -18,11 +17,10 @@ def j(nak, *a):
 
 def test_empty_global_writes_nothing(fake_repo, fake_home, nak):
     assert nak("apply", "--yes")[0] == 0
-    for f in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md"):
-        assert not (fake_home / f).exists()
+    assert not (fake_home / ".claude" / "CLAUDE.md").exists()
 
 
-def test_global_reaches_each_agent_its_own_way(fake_repo, fake_home, nak):
+def test_global_is_imported_and_taken_out_again(fake_repo, fake_home, nak):
     (fake_repo / "instructions" / "global.md").write_text("Be brief.\n")
     mine = fake_home / ".claude" / "CLAUDE.md"
     mine.parent.mkdir(parents=True)
@@ -31,32 +29,14 @@ def test_global_reaches_each_agent_its_own_way(fake_repo, fake_home, nak):
     assert nak("apply", "--yes")[0] == 0
     g = (fake_repo / "instructions" / "global.md").resolve().as_posix()
     assert mine.read_text() == f"# my notes\nuse tabs\n@{g}\n"
-    assert (fake_home / ".gemini" / "GEMINI.md").read_text() == f"@[global]({g})\n"
-    codex = (fake_home / ".codex" / "AGENTS.md").read_text()
-    assert "Be brief." in codex and codex.startswith("<!-- >>> nak: instructions/global.md")
-    # changing the text: only Codex's copy changes (the others import the file)
+    # the import reads the file itself, so a changed text needs no apply
     (fake_repo / "instructions" / "global.md").write_text("Be very brief.\n")
     code, body = j(nak, "plan")
-    assert [Path(f["path"]).name for f in body["data"]["files"] if f["kind"] != "nak"] == ["AGENTS.md"]
-    nak("apply", "--yes")
-    assert "Be very brief." in (fake_home / ".codex" / "AGENTS.md").read_text()
+    assert body["data"]["files"] == []
     # emptied: nak's parts come out, the user's file stays as it was
     (fake_repo / "instructions" / "global.md").write_text("")
     nak("apply", "--yes")
     assert mine.read_bytes() == before
-    assert not (fake_home / ".gemini" / "GEMINI.md").exists() and not (fake_home / ".codex" / "AGENTS.md").exists()
-
-
-def test_codex_agents_md_of_the_users_keeps_its_text(fake_repo, fake_home, nak):
-    a = fake_home / ".codex" / "AGENTS.md"
-    a.parent.mkdir(parents=True)
-    a.write_text("# mine\nrule one\n")
-    (fake_repo / "instructions" / "global.md").write_text("Be brief.\n")
-    nak("apply", "--yes")
-    t = a.read_text()
-    assert t.startswith("# mine\nrule one\n") and "Be brief." in t
-    nak("undo")
-    assert a.read_text() == "# mine\nrule one\n"
 
 
 # ---------------------------------------------------------------- project scope
@@ -66,12 +46,10 @@ def project(tmp_path):
     (p / ".git").mkdir(parents=True)
     (p / ".claude" / "skills" / "proj-skill").mkdir(parents=True)
     (p / ".claude" / "skills" / "proj-skill" / "SKILL.md").write_text("---\nname: proj-skill\ndescription: x\n---\n")
-    (p / ".agents" / "skills" / "shared").mkdir(parents=True)
-    (p / ".agents" / "skills" / "shared" / "SKILL.md").write_text("---\nname: shared\ndescription: x\n---\n")
-    (p / ".agents" / "agents").mkdir()
-    (p / ".agents" / "agents" / "helper.md").write_text("x")
+    (p / ".claude" / "agents").mkdir()
+    (p / ".claude" / "agents" / "helper.md").write_text("x")
     (p / ".mcp.json").write_text(json.dumps({"mcpServers": {"db": {"command": "x"}}}))
-    (p / "AGENTS.md").write_text("rules")
+    (p / "CLAUDE.md").write_text("rules")
     (p / "sub").mkdir()
     return p
 
@@ -81,13 +59,13 @@ def test_project_items_and_nak_list(fake_repo, tmp_path, nak, monkeypatch):
     monkeypatch.chdir(p / "sub")
     code, body = j(nak, "list")
     rows = {(r["name"], tuple(r["agents"])) for r in body["data"]["project"]}
-    assert rows == {("proj-skill", ("claude",)), ("shared", ("codex", "antigravity"))}
+    assert rows == {("proj-skill", ("claude",))}
     assert body["data"]["project_root"] == str(p.resolve())
     code, out, _ = nak("list")
     assert "[project]" in out and "proj-skill" in out
     from nak.core import ops
     kinds = {(r["kind"], r["name"]) for r in ops.context()["rows"] if r["source"] == "project"}
-    assert {("role", "helper"), ("mcp", "db"), ("instructions", "AGENTS.md")} <= kinds
+    assert {("role", "helper"), ("mcp", "db"), ("instructions", "CLAUDE.md")} <= kinds
 
 
 def test_no_project_outside_a_repo(fake_repo, tmp_path, nak, monkeypatch):
@@ -169,12 +147,9 @@ def test_doctor_prompt_keys(fake_repo, fake_home, nak):
     s = fake_home / ".claude" / "settings.json"
     s.parent.mkdir(parents=True)
     s.write_text('{"outputStyle": "Concise"}')
-    c = fake_home / ".codex" / "config.toml"
-    c.parent.mkdir(parents=True)
-    c.write_text('model_instructions_file = "x.md"\n')
     code, body = j(nak, "doctor", "--quick")
     msgs = [x["message"] for x in body["data"]["checks"] if x["name"] == "prompt"]
-    assert any("outputStyle" in m for m in msgs) and any("model_instructions_file" in m for m in msgs)
+    assert any("outputStyle" in m for m in msgs)
     assert code == 0                                                      # warnings, not errors
 
 
@@ -212,15 +187,17 @@ def test_doctor_unused_skills(fake_repo, fake_home):
 
 def test_doctor_ci_checks_listings(fake_repo, nak, monkeypatch):
     nak("apply", "--yes")
-    monkeypatch.setattr(doctor, "_claude_lists", lambda cwd, env: ["kit-canary", "simplify"])
-    monkeypatch.setattr(doctor, "_codex_lists", lambda cwd, env: [])
+    listed = ["simplify"]
+    monkeypatch.setattr(doctor, "_lists", lambda cli, cwd, env: listed)
     monkeypatch.setattr(doctor, "_agent_checks", lambda st, snap, out: None)
-    code, body = j(nak, "doctor", "--ci")
-    ci = [c for c in body["data"]["checks"] if c["name"] == "ci"]
-    assert code == 1
-    assert any(c["level"] == "ok" and "Claude Code lists all 1" in c["message"] for c in ci)
-    assert any(c["level"] == "error" and "Codex doesn't list kit-canary" in c["message"] for c in ci)
-    assert any(c["level"] == "warn" and "Antigravity" in c["message"] for c in ci)
+    def ci():
+        code, body = j(nak, "doctor", "--ci")
+        return code, [(c["level"], c["message"]) for c in body["data"]["checks"] if c["name"] == "ci"]
+    code, got = ci()
+    assert code == 1 and any(l == "error" and "Claude Code doesn't list kit-canary" in m for l, m in got), got
+    listed.append("kit-canary")
+    code, got = ci()
+    assert code == 0 and any(l == "ok" and "Claude Code lists all 1" in m for l, m in got), got
 
 
 def test_project_search_stops_at_home(fake_repo, fake_home, tmp_path, monkeypatch):
@@ -239,13 +216,13 @@ def test_doctor_mcp_sign_in_and_plugin_clash(fake_repo, fake_home, nak):
     (clash / "SKILL.md").write_text("x")
     code, body = j(nak, "doctor", "--quick")
     msgs = {c["name"]: c["message"] for c in body["data"]["checks"] if c["name"] in ("mcp",)}
-    assert "sign in once per agent for gh " in msgs["mcp"] and " k " not in msgs["mcp"]
+    assert "sign in once on each machine for gh " in msgs["mcp"] and " k " not in msgs["mcp"]
     plug = [c for c in body["data"]["checks"] if c["name"] == "plugins"]
     assert plug[0]["level"] == "warn" and "kit-canary" in plug[0]["message"]
 
 
 def test_context_lists_mcp(fake_repo, nak):
-    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n  agents: [codex]\n")
+    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n  agents: [claude]\n")
     from nak.core import ops
     rows = [(r["agent"], r["kind"], r["name"]) for r in ops.context()["rows"] if r["kind"] == "mcp"]
-    assert rows == [("codex", "mcp", "gh")]
+    assert rows == [("claude", "mcp", "gh")]

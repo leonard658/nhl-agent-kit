@@ -16,7 +16,7 @@ Link modes: "symlink" (needs Developer Mode on Windows), "junction" (Windows,
 directories only, no special rights) and "copy" (a copy plus a marker, updated
 when the source changes). "auto" picks the first that works on this machine.
 
-Besides links, a plan holds file steps (nak/core/files.py): nak's own keys, blocks,
+Besides links, a plan holds file steps (nak/core/files.py): nak's own keys,
 generated files and lines in the agents' settings and config files, worked out from the
 repo by nak/core/wants.py. They are applied after the links, backed up first, and undone
 the same way.
@@ -270,14 +270,6 @@ def _folders(st: State) -> dict[Path, tuple[tuple[str, ...], set[str]]]:
     return {f: (tuple(a), w) for f, (a, w) in out.items()}
 
 
-def folder_mode(st: State, agents: tuple[str, ...], mode: str) -> str:
-    """Junctions only where every agent reading the folder discovers skills through them.
-    targets.toml `junctions = false` marks an agent whose skill discovery skips junctions."""
-    if mode == "junction" and any(st.agents[a].config.get("junctions", True) is False for a in agents):
-        return "copy"
-    return mode
-
-
 def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
     """Read-only. Never writes to the agent folders, the repo or the state dir.
 
@@ -294,30 +286,29 @@ def build(st: State, mode: str = "auto", prune: bool = False) -> Plan:
         return hashes[src]
 
     for folder, (agents, wanted) in sorted(_folders(st).items()):
-        fmode = folder_mode(st, agents, mode)
         for name in sorted(wanted):
             src = st.skills[name].path
             cur = read_entry(folder / name, repo)
             if cur.kind == "missing":
-                steps.append(Step("create", folder, agents, name, cur, src, kind=fmode))
+                steps.append(Step("create", folder, agents, name, cur, src, kind=mode))
             elif not cur.owned:
                 why = "something not made by nak is already there" if cur.kind == "other" \
                     else f"a {cur.kind} to {cur.target}, outside this repo, is already there"
                 steps.append(Step("conflict", folder, agents, name, cur, src, why))
-            elif fmode == "copy":
+            elif mode == "copy":
                 if cur.kind != "copy":
-                    steps.append(Step("update", folder, agents, name, cur, src, f"{cur.kind} -> copy", fmode))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"{cur.kind} -> copy", mode))
                 elif not _same(cur.target, src):
-                    steps.append(Step("update", folder, agents, name, cur, src, "copied from another folder", fmode))
+                    steps.append(Step("update", folder, agents, name, cur, src, "copied from another folder", mode))
                 elif cur.hash != source_hash(src):
-                    steps.append(Step("update", folder, agents, name, cur, src, "the skill changed since it was copied", fmode))
+                    steps.append(Step("update", folder, agents, name, cur, src, "the skill changed since it was copied", mode))
                 else:
                     unchanged.append(Step("ok", folder, agents, name, cur, src))
             else:
                 if cur.kind == "copy":
-                    steps.append(Step("update", folder, agents, name, cur, src, f"copy -> {fmode}", fmode))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"copy -> {mode}", mode))
                 elif not _same(cur.target, src):
-                    steps.append(Step("update", folder, agents, name, cur, src, f"points at {cur.target}", fmode))
+                    steps.append(Step("update", folder, agents, name, cur, src, f"points at {cur.target}", mode))
                 else:
                     unchanged.append(Step("ok", folder, agents, name, cur, src))
 

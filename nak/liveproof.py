@@ -1,26 +1,18 @@
 """Run a real agent and prove, from its own event stream, whether a skill loaded.
 
-Used by the live tests (nak/test_live_canary.py) and the real-home check
-(python -m nak.check_real_home); `nak test` will build on it.
+Used by the live tests (nak/test_live_canary.py), the real-home check
+(python -m nak.check_real_home) and `nak test`.
 
-The reply alone proves nothing: every agent here has a shell, and with no skill
-installed both Claude Code and Codex found this repo and read the skill file
-themselves. So each agent's evidence comes from its event stream:
-
-  claude       run with only the Skill tool (--tools Skill --strict-mcp-config); the init
-               event lists the skill, and a Skill tool call names it
-  codex        `codex debug prompt-input` (no model call) lists the skill under the
-               expected skills folder, and its FIRST shell command reads the installed
-               SKILL.md (output contains `name: <skill>`)
-  antigravity  its FIRST tool call is read_file on the installed SKILL.md (a read after a
-               listing or search means its discovery missed the skill)
+The reply alone proves nothing: an agent with a shell can find this repo and read the skill
+file itself (Claude Code did, with no skill installed). So the evidence comes from its event
+stream. Claude Code runs with only the Skill tool (--tools Skill --strict-mcp-config): the
+init event lists the skill, and a Skill tool call names it.
 
 No tool call may name the repo, and agents get an environment with every mention of
-the repo removed (Codex found it through $env:PWD and other variables).
+the repo removed.
 """
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import queue
@@ -35,7 +27,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TIMEOUT = 300
-CODEX_MODEL = "gpt-5.6-luna"
 
 
 class AgentMissing(Exception):
@@ -45,7 +36,7 @@ class AgentMissing(Exception):
 @dataclass
 class Evidence:
     reply: str = ""
-    delivered: bool | None = None       # None = this agent doesn't report its skills
+    delivered: bool | None = None       # the agent lists the skill (None: it never said)
     triggered: bool = False             # loaded from the skill folder, per the rules above
     tool_calls: list = field(default_factory=list)
     raw: str = ""                       # the event stream, for logs
@@ -101,7 +92,7 @@ def _popen(cmd, cwd, env):
 
 
 def kill_tree(proc):
-    """End the process and everything it started (killing a .cmd launcher alone leaves codex.exe)."""
+    """End the process and everything it started (killing a .cmd launcher alone leaves the agent)."""
     if proc.poll() is not None and sys.platform == "win32":
         return
     if sys.platform == "win32":
@@ -113,8 +104,8 @@ def kill_tree(proc):
             pass
 
 
-def _read_events(proc, stop_types=("turn.completed", "turn.failed"), timeout=TIMEOUT):
-    """Yield (line, event) until a stop event, EOF, or the deadline, even if the agent goes silent."""
+def _read_events(proc, stop_type: str, timeout=TIMEOUT):
+    """Yield (line, event) until the stop event, EOF, or the deadline, even if the agent goes silent."""
     deadline = time.monotonic() + timeout
     q = queue.Queue()
     threading.Thread(target=lambda: [q.put(l) for l in proc.stdout] + [q.put(None)], daemon=True).start()
@@ -130,11 +121,11 @@ def _read_events(proc, stop_types=("turn.completed", "turn.failed"), timeout=TIM
         except ValueError:
             e = {}
         yield line, e
-        if e.get("type") in stop_types or time.monotonic() > deadline:
+        if e.get("type") == stop_type or time.monotonic() > deadline:
             return
 
 
-SKILL_FOLDERS = (".claude/skills", ".agents/skills", ".gemini/config/skills")
+SKILL_FOLDERS = (".claude/skills",)
 
 
 def strip_to_skills(project: Path):
@@ -183,7 +174,7 @@ def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary", tools: 
     proc = _popen([*(cmd or [_which("claude", env)]), *flags], cwd, env)
     ev, lines = Evidence(), []
     try:
-        for line, e in _read_events(proc, stop_types=("result",)):
+        for line, e in _read_events(proc, stop_type="result"):
             lines.append(line)
             if e.get("type") == "system" and e.get("subtype") == "init":
                 ev.delivered = skill in (e.get("skills") or [])
@@ -201,153 +192,19 @@ def claude(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary", tools: 
     return ev
 
 
-# ---------------------------------------------------------------- Antigravity
-
-def antigravity(prompt: str, cwd: Path, env: dict, skill_md: Path, extra: list[str] | None = None) -> Evidence:
-    exe = _which("agy", env)
-    proc = _popen([exe, "-p", prompt, "--output-format", "stream-json", *(extra or [])], cwd, env)
-    ev, lines, want = Evidence(), [], norm(skill_md)
-    try:
-        for line, e in _read_events(proc, stop_types=()):
-            lines.append(line)
-            step = e.get("step_update") or {}
-            if step.get("tool_name") and step.get("state") == "DONE":
-                params = step.get("tool_info", {}).get("parameters", {})
-                ev.tool_calls.append((step["tool_name"], params))
-                if (len(ev.tool_calls) == 1 and step["tool_name"] == "read_file"
-                        and norm(params.get("Path", "")) == want):
-                    ev.triggered = True
-            if e.get("event") == "result":
-                ev.reply = e["result"].get("response") or ""
-                if e["result"].get("status") == "ERROR":     # seen once: "plan model not specified"
-                    ev.error = e["result"].get("error") or "agent reported an error"
-                break
-    finally:
-        kill_tree(proc)
-    ev.raw = "".join(lines)
-    return ev
-
-
-# ---------------------------------------------------------------- Codex
-
-KEEP = (".sandbox", "sandbox")       # name prefixes in a Codex home: its Windows sandbox setup
-
-
-def test_codex_dir(real_codex_dir: Path) -> Path:
-    """The one Codex home the live checks share: ~/.nak-test/codex-home. Codex's elevated
-    Windows sandbox is set up once per CODEX_HOME through a UAC prompt, so a fresh scratch
-    home per test meant a prompt per test (and failed commands when nobody approved it).
-    Outside %TEMP%, since Codex won't put its sandbox helpers there."""
-    return real_codex_dir.parent / ".nak-test" / "codex-home"
-
-
-@contextlib.contextmanager
-def codex_home(real_codex_dir: Path, link: Path | None = None, config: str | None = None):
-    """Yield the shared test CODEX_HOME holding copies of the sign-in and config (config:
-    this text instead of the real config.toml). Everything from earlier runs is cleared
-    except Codex's sandbox setup; afterwards the sign-in copy is removed. link: also make
-    this path (e.g. <scratch nak home>/.codex) a link to it, so nak can apply into it.
-    The real ~/.codex is never used or written. (~/.agents/skills still comes from the real
-    profile; Codex ignores HOME/USERPROFILE.)"""
-    home = test_codex_dir(real_codex_dir)
-    home.mkdir(parents=True, exist_ok=True)
-    for c in list(home.iterdir()):
-        if c.name.startswith(KEEP):
-            continue
-        try:
-            shutil.rmtree(c) if c.is_dir() and not c.is_symlink() else c.unlink()
-        except OSError:
-            pass            # Codex's own history databases, held open by a Codex still exiting
-    if not (real_codex_dir / "auth.json").is_file():
-        raise AgentMissing("codex is not signed in (no ~/.codex/auth.json); run codex login")
-    shutil.copy(real_codex_dir / "auth.json", home / "auth.json")
-    real = real_codex_dir / "config.toml"
-    text = config if config is not None else (real.read_text(encoding="utf-8") if real.is_file() else "")
-    (home / "config.toml").write_text(text, encoding="utf-8")
-    if link is not None:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if sys.platform == "win32":
-            import _winapi
-            _winapi.CreateJunction(str(home), str(link))
-        else:
-            os.symlink(home, link, target_is_directory=True)
-    try:
-        yield home
-    finally:
-        (home / "auth.json").unlink(missing_ok=True)            # the sign-in copy
-        if link is not None and os.path.lexists(link):
-            os.unlink(link) if link.is_symlink() else os.rmdir(link)
-
-
-def codex_listed(prompt: str, cwd: Path, env: dict, skill: str = "kit-canary",
-                 cmd: list[str] | None = None) -> list[str]:
-    """Skills folders Codex would show the model this skill from (no model call).
-    cmd: start this instead of codex (e.g. `nak run codex ... --`); the subcommand is appended."""
-    run = subprocess.run([*(cmd or [_which("codex", env)]), "debug", "prompt-input", prompt], cwd=cwd, env=env,
-                         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=120)
-    text = run.stdout.replace("\\n", "\n")
-    roots = dict(re.findall(r"- `(r\d+)` = `([^`]+)`", text))
-    hits = re.findall(rf"- {re.escape(skill)}: .*?\(file: (r\d+)/{re.escape(skill)}/SKILL\.md\)", text)
-    return [roots.get(r, r) for r in hits]
-
-
-def codex(prompt: str, cwd: Path, env: dict, skill_md: Path, skills_folder: Path,
-          skill: str = "kit-canary") -> Evidence:
-    """env must already hold a scratch CODEX_HOME (see codex_home)."""
-    exe = _which("codex", env)
-    ev = Evidence()
-    ev.delivered = any(norm(w) == norm(skills_folder) for w in codex_listed(prompt, cwd, env, skill))
-    proc = _popen([exe, "exec", "--json", "-s", "read-only", "--skip-git-repo-check", "-C", str(cwd),
-                   "-m", CODEX_MODEL, prompt], cwd, env)
-    want, lines = norm(skill_md), []
-    try:
-        for line, e in _read_events(proc):
-            lines.append(line)
-            item = e.get("item") or {}
-            if e.get("type") == "item.completed" and item.get("type") == "command_execution":
-                cmd = item.get("command", "")
-                ev.tool_calls.append(("shell", {"command": cmd}))
-                flat = re.sub(r"\\+", "/", cmd)                 # Codex doubles backslashes
-                paths = re.findall(rf"[\w.:/-]*{re.escape(skill)}/SKILL\.md", flat)
-                reads_installed = any(norm(cwd / p) == want or norm(p) == want for p in paths)
-                if (len(ev.tool_calls) == 1 and reads_installed
-                        and f"name: {skill}" in item.get("aggregated_output", "")):
-                    ev.triggered = True
-            elif e.get("type") == "item.completed" and item.get("type") == "agent_message":
-                ev.reply = item.get("text") or ""
-    finally:
-        kill_tree(proc)
-    ev.raw = "".join(lines)
-    return ev
-
-
 # ---------------------------------------------------------------- following help to a library skill
 
+SHELL_TOOL = {"claude": "Bash"}         # agent -> the tool that runs shell commands
+
+
 def _command(agent: str, name: str, args) -> str | None:
-    """The shell command in one tool call (as text, wrappers included), or None."""
-    if (agent, name) in (("claude", "Bash"), ("codex", "shell")):
-        return args.get("command", "")
-    if agent == "antigravity" and name == "run_command":
-        return json.dumps(args)
-    return None
+    """The shell command in one tool call, or None."""
+    return args.get("command", "") if name == SHELL_TOOL[agent] else None
 
 
 def commands(agent: str, ev: Evidence) -> list[str]:
     """The shell commands an agent ran, in order."""
     return [c for n, a in ev.tool_calls if (c := _command(agent, n, a)) is not None]
-
-
-def _reads(agent: str, name: str, args, skill_md: Path, cwd: Path) -> bool:
-    """Did this tool call read skill_md (the installed copy, not the repo's)?"""
-    want = norm(skill_md)
-    if agent == "antigravity":
-        return name == "read_file" and norm(args.get("Path", "")) == want
-    if agent == "codex" and name == "shell":
-        flat = re.sub(r"\\+", "/", args.get("command", ""))          # Codex doubles backslashes
-        found = re.findall(rf"[\w.:/-]*{re.escape(skill_md.parent.name)}/SKILL\.md", flat)
-        return any(norm(cwd / p) == want or norm(p) == want for p in found)
-    return False
 
 
 @dataclass
@@ -366,18 +223,14 @@ class HelpChain:
 
 
 def help_chain(agent: str, ev: Evidence, help_md: Path, skill: str, marker: str, cwd: Path) -> HelpChain:
-    """help must come first: an agent that can't be limited to some tools (Antigravity)
-    found `nak` on PATH by itself in a control run, so running nak alone proves nothing."""
-    def loads_help(n, a):
-        if agent == "claude":
-            return n == "Skill" and a.get("skill") == "help"
-        return _reads(agent, n, a, help_md, cwd)
-
+    """help must come first: an agent can find `nak` on PATH by itself, so running nak alone
+    proves nothing. help_md and cwd are for agents that load a skill by reading its file;
+    Claude Code names it in a Skill call."""
     def first(pred):
         return next((i for i, (n, a) in enumerate(ev.tool_calls) if pred(n, a)), None)
 
     c = HelpChain()
-    i_help = first(loads_help)
+    i_help = first(lambda n, a: n == "Skill" and a.get("skill") == "help")
     i_list = first(lambda n, a: "nak list --library" in (_command(agent, n, a) or ""))
     i_show = first(lambda n, a: f"nak show {skill}" in (_command(agent, n, a) or ""))
     c.help_loaded, c.listed, c.shown = i_help is not None, i_list is not None, i_show is not None

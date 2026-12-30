@@ -1,11 +1,10 @@
-"""files.py: the four ways nak writes into agents' own files, and only its own parts."""
+"""files.py: the three ways nak writes into agents' own files, and only its own parts."""
 import json
-import tomllib
 
 import pytest
 
 from nak.core import files
-from nak.core.files import BlockWant, FileWant, JsonWant, LineWant
+from nak.core.files import FileWant, JsonWant, LineWant
 
 
 def apply_all(steps, tmp_path):
@@ -118,51 +117,6 @@ def test_json_keeps_crlf(tmp_path, fake_home):
     assert b"\r\n" in f.read_bytes() and b"\n\n" not in f.read_bytes().replace(b"\r\n", b"")
 
 
-# ---------------------------------------------------------------- TOML block
-
-def test_block_added_replaced_removed(tmp_path, fake_home):
-    f = fake_home / ".codex" / "config.toml"
-    f.parent.mkdir()
-    user = 'model = "x"\n\n[mcp_servers.mine]\ncommand = "a"\n'
-    f.write_text(user)
-    part = ("built-in skills", '[[skills.config]]\nname = "imagegen"\nenabled = false\n')
-    plan_apply(tmp_path, block_wants=[BlockWant(f, "codex", [part])])
-    text = f.read_text()
-    assert text.startswith(user) and files.BLOCK_BEGIN in text and files.BLOCK_END in text
-    assert tomllib.loads(text)["skills"]["config"] == [{"name": "imagegen", "enabled": False}]
-    assert files.build(block_wants=[BlockWant(f, "codex", [part])]) == ([], [])
-    part2 = ("built-in skills", "[skills.bundled]\nenabled = false\n")
-    plan_apply(tmp_path, block_wants=[BlockWant(f, "codex", [part2])])
-    assert text.count(files.BLOCK_BEGIN) == 1 and "imagegen" not in f.read_text()
-    plan_apply(tmp_path)
-    assert f.read_text() == user
-
-
-def test_block_clash_is_conflict(tmp_path, fake_home):
-    f = fake_home / "config.toml"
-    f.write_text("[skills.bundled]\nenabled = true\n")
-    steps, conflicts = files.build(block_wants=[BlockWant(f, "codex", [("b", "[skills.bundled]\nenabled = false\n")])])
-    assert steps == [] and "clash" in conflicts[0].message
-
-
-def test_block_created_file_removed_after(tmp_path, fake_home):
-    f = fake_home / ".codex" / "config.toml"
-    plan_apply(tmp_path, block_wants=[BlockWant(f, "codex", [("b", "[x]\ny = 1\n")])])
-    assert f.is_file()
-    plan_apply(tmp_path)
-    assert not f.exists()
-
-
-def test_block_user_text_after_block_survives(tmp_path, fake_home):
-    f = fake_home / "config.toml"
-    f.write_text("a = 1\n")
-    plan_apply(tmp_path, block_wants=[BlockWant(f, "codex", [("b", "[x]\ny = 1\n")])])
-    f.write_text(f.read_text() + "\n[later]\nz = 2\n")
-    plan_apply(tmp_path)
-    t = tomllib.loads(f.read_text())
-    assert t == {"a": 1, "later": {"z": 2}}
-
-
 # ---------------------------------------------------------------- generated files
 
 def test_generated_files(tmp_path, fake_home):
@@ -199,9 +153,9 @@ def test_line_added_and_removed(tmp_path, fake_home):
 
 
 def test_line_file_created_then_deleted(tmp_path, fake_home):
-    f = fake_home / ".gemini" / "GEMINI.md"
-    plan_apply(tmp_path, line_wants=[LineWant(f, "antigravity", "@[global](x)")])
-    assert f.read_text() == "@[global](x)\n"
+    f = fake_home / ".claude" / "CLAUDE.md"
+    plan_apply(tmp_path, line_wants=[LineWant(f, "claude", "@x")])
+    assert f.read_text() == "@x\n"
     plan_apply(tmp_path)
     assert not f.exists()
 
@@ -244,12 +198,12 @@ def test_stale_and_undo_blocked(tmp_path, fake_home):
     assert not files.undo_ready(rec["steps"][0])
 
 
-
-def test_block_refused_if_it_would_change_what_users_keys_mean(tmp_path, fake_home, monkeypatch):
-    """Safety net: if nak ever put a top-level key after the user's last table, the key
-    would silently move into that table. The parsed result must equal user + nak."""
-    f = fake_home / "config.toml"
-    f.write_text("[windows]\nsandbox = \"elevated\"\n")
-    monkeypatch.setattr(files, "_split_top", lambda body: ("", body))         # a broken splitter
-    steps, conflicts = files.build(block_wants=[BlockWant(f, "codex", [("p", 'approval_policy = "never"\n')])])
-    assert steps == [] and "without changing what your own keys mean" in conflicts[0].message
+def test_what_a_dropped_agent_left_in_a_json_file_is_cleaned(tmp_path, fake_home):
+    """Hook entries an earlier nak wrote for an agent that has since left targets.toml."""
+    f = fake_home / ".gone" / "hooks.json"
+    f.parent.mkdir()
+    f.write_text('{"mine": 1}')
+    plan_apply(tmp_path, json_wants=[JsonWant(f, "gone", items=[(("hooks", "Stop"), {"command": "nak hook x"})])])
+    assert "nak hook x" in f.read_text()
+    plan_apply(tmp_path, json_wants=[])
+    assert json.loads(f.read_text()) == {"mine": 1} and files.read_owned() == {}

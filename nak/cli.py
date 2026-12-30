@@ -128,8 +128,6 @@ def cmd_list(args):
         fmt = "  ".join(f"{{:<{x}}}" for x in w)
         lines = [fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows] if rows else \
             ["no built-in skill settings (builtins.toml)"]
-        if d["unsupported"]:
-            lines.append(f"no control for built-in skills: {', '.join(d['unsupported'])}")
         if any(r["status"] != "applied" for r in d["builtins"]):
             lines.append("pending ones take effect after nak apply, in new sessions")
         return Result(d, "\n".join(lines))
@@ -184,7 +182,7 @@ def cmd_agents(args):
     fmt = "  ".join(f"{{:<{x}}}" for x in w)
     lines = [fmt.format(*heads).rstrip()] + [fmt.format(*r).rstrip() for r in rows]
     if any(r["state"] != "signed in" for r in d["agents"]):
-        lines.append("Signing in is optional; skills are linked for every agent either way.")
+        lines.append("Signing in is optional for nak; it links skills either way.")
     return Result(d, "\n".join(lines))
 
 
@@ -348,8 +346,7 @@ def cmd_author(args):
     from nak.core import ops
     kw = dict(topic=args.topic, name=args.name, agent=args.agent, brief=args.brief)
     d = ops.author(**kw, dry_run=True)
-    how = (f"with the {d['skill']} skill for this session" if d["skill_loaded"]
-           else f"which reads the {d['skill']} guide with nak guide (it can't add a skill for one session)")
+    how = f"with the {d['skill']} skill for this session"
     if args.dry_run:
         return Result(d, "\n".join([f"{args.agent} in {d['cwd']}, {how}", shlex.join(d["command"])]))
     if not args.json:
@@ -479,7 +476,7 @@ def cmd_new(args):
         for m in args.match or []:
             agent, sep, matcher = m.partition("=")
             if not sep or not agent or not matcher:
-                raise NakError("bad_usage", f"--match is agent=Matcher, e.g. antigravity=run_command (got '{m}')", EXIT_USAGE)
+                raise NakError("bad_usage", f"--match is agent=Matcher, e.g. claude=Bash (got '{m}')", EXIT_USAGE)
             match[agent] = matcher
         d = ops.new_hook(args.name, args.event, args.lang, match or None, _csv(args.agents), args.timeout, args.about)
         steps = [f"write the check in {d['script']}",
@@ -494,7 +491,7 @@ def cmd_new(args):
         d = ops.new_mcp(args.name, url=args.url, command=args.server_command, args=args.arg, script=args.script,
                         token_env=args.token_env, env_vars=args.env_var, tools=_csv(args.tools),
                         approve=args.approve, agents=_csv(args.agents), about=args.about)
-        steps = ["nak plan shows where it goes in each agent; then nak apply",
+        steps = ["nak plan shows where it goes; then nak apply",
                  "sign in where the server needs it (nak doctor lists them)", "commit mcp.yaml",
                  f"to turn it off: nak disable --mcp {d['name']}"]
         return Result(d, "\n".join([f"added {d['name']} to mcp.yaml"] + [f"  {i}. {t}" for i, t in enumerate(steps, 1)]))
@@ -523,13 +520,6 @@ def cmd_outdated(args):
 
 def cmd_deprecate(args):
     from nak.core import ops
-    if (args.skill is None) == (args.agent is None):
-        raise NakError("usage", "name a skill, or --agent <name>", EXIT_USAGE)
-    if args.agent:
-        d = ops.deprecate_agent(args.agent, args.reason)
-        return Result(d, f"Retired {args.agent}: its section left targets.toml (kept in {d['to']}/DEPRECATED.md)"
-                         f"{'; agents/' + args.agent + '/ moved there' if d['moved'] else ''}. "
-                         "nak sync --prune removes its links. Commit the change.")
     d = ops.deprecate(args.skill, args.reason or "", args.replaced_by)
     prof = ", ".join(f"{p} ({how})" for p, how in sorted(d["profiles"].items())) or "none"
     return Result(d, f"Moved {d['from']} to {d['to']}. Profiles changed: {prof}. "
@@ -538,32 +528,24 @@ def cmd_deprecate(args):
 
 def cmd_restore(args):
     from nak.core import ops
-    if (args.skill is None) == (args.agent is None):
-        raise NakError("usage", "name a skill, or --agent <name>", EXIT_USAGE)
-    if args.agent:
-        d = ops.restore_agent(args.agent)
-        return Result(d, f"{args.agent} is back in targets.toml. nak plan shows what it links.")
     d = ops.restore(args.skill)
     back = f" and back in {', '.join(d['profiles'])}" if d["profiles"] else ""
     return Result(d, f"{args.skill} is back at {d['to']}{back}. nak apply relinks it. Commit the change.")
 
 
 def cmd_hook(args):
-    """What every agent's hook config calls. Never raises: a broken hook must not break the agent."""
-    from nak.core import hooks, paths, state
+    """What agents' hook configs call. Never raises: a broken hook must not break the agent."""
+    from nak.core import hooks, paths
     if getattr(args, "sample", False):
         from nak.core import ops
-        stdin_text = ops.sample_hook_input(args.agent, args.event)
+        stdin_text = ops.sample_hook_input(args.event)
         print(f"nak hook {args.name}: sample input {stdin_text}", file=sys.stderr)
     else:
         stdin_text = sys.stdin.read() if not sys.stdin.isatty() else ""
-    repo = paths.repo_root()
     try:
-        cfg = state.load_agents(repo).get(args.agent)
-        style = (cfg.config.get("hook_block") if cfg else None) or "exit2"
-        code, out, err = hooks.run(args.name, args.agent, args.event, stdin_text, repo, style)
+        code, out, err = hooks.run(args.name, args.agent, args.event, stdin_text, paths.repo_root())
     except Exception as e:                                   # fail open
-        code, out, err = 0, ("{}" if args.agent == "antigravity" else ""), f"nak hook {args.name}: {e}; allowed"
+        code, out, err = 0, "", f"nak hook {args.name}: {e}; allowed"
     if out:
         sys.stdout.write(out + ("" if out.endswith("\n") else "\n"))
     if err:
@@ -651,8 +633,8 @@ def _new_args(p):
     mc.add_argument("--arg", action="append", metavar="ARG", help="an argument for --command or --script (repeat)")
     mc.add_argument("--token-env", metavar="VAR", help="the env var NAME holding a bearer token (--url only)")
     mc.add_argument("--env-var", action="append", metavar="VAR", help="an env var NAME passed through (repeat)")
-    mc.add_argument("--tools", action="append", metavar="TOOLS", help="only these tools, where the agent can (comma-separated)")
-    mc.add_argument("--approve", action="store_true", help="its tools run without asking, where the agent allows")
+    mc.add_argument("--tools", action="append", metavar="TOOLS", help="the tools you want from it (comma-separated); Claude Code can't limit them")
+    mc.add_argument("--approve", action="store_true", help="its tools run without asking")
     mc.add_argument("--agents", action="append", metavar="AGENTS", help="only these agents (comma-separated)")
     mc.add_argument("--about", help="a comment for its mcp.yaml line")
 
@@ -674,7 +656,7 @@ COMMANDS = {
     "guide":     ("Print a skill nak ships (nak/skills/), or one of its topics", lambda p: (
                     p.add_argument("skill", nargs="?", help="nak-author or skill-scout; none lists them"),
                     p.add_argument("topic", nargs="?", help="one of the skill's references, e.g. hook"))),
-    "agents":    ("Agents: installed, signed in, skills linked", lambda p: None),
+    "agents":    ("Each agent: installed, signed in, skills linked", lambda p: None),
     "enable":    ("Turn on a --hook or --mcp entry", lambda p: _toggle_args(p)),
     "disable":   ("Turn off a --hook or --mcp entry", lambda p: _toggle_args(p)),
     "profile":   ("Show profiles, or switch this machine's active set", lambda p: p.add_argument("name", nargs="?")),
@@ -716,12 +698,11 @@ COMMANDS = {
                     p.add_argument("skill", nargs="?", help="a skill name or a folder"),
                     p.add_argument("--vendor", action="store_true", help="every vendor skill, against skills.lock"))),
     "test":      ("Check a skill triggers", lambda p: (p.add_argument("skill"), p.add_argument("--agent"))),
-    "deprecate": ("Retire a skill (or --agent)", lambda p: (
-                    p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="retire a whole agent instead"),
-                    p.add_argument("--reason", help="why (required for a skill; goes in DEPRECATED.md)"),
+    "deprecate": ("Retire a skill", lambda p: (
+                    p.add_argument("skill"),
+                    p.add_argument("--reason", help="why (required; goes in DEPRECATED.md)"),
                     p.add_argument("--replaced-by", metavar="SKILL", help="swap this skill into profiles instead"))),
-    "restore":   ("Bring back a retired skill (or --agent)", lambda p: (
-                    p.add_argument("skill", nargs="?"), p.add_argument("--agent", help="bring back a retired agent"))),
+    "restore":   ("Bring back a retired skill", lambda p: p.add_argument("skill")),
     "hook":      ("Run a hook (what agents' hook configs call)", lambda p: (
                     p.add_argument("name"), p.add_argument("--agent", required=True),
                     p.add_argument("--event", required=True),

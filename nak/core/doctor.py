@@ -16,7 +16,7 @@ Checks, each "ok", "warn" or "error" (any error: exit 1):
   prompt        no setting that replaces an agent's built-in system prompt is set
   vendor        every vendor skill matches skills.lock, nothing blocks its audit
   usage         active skills not loaded for 60 days (from log-skill-use)
-  mcp           servers that need a one-time sign-in in each agent (url without token_env)
+  mcp           servers that need a one-time sign-in (url without token_env)
   plugins       plugin skills that share a name with one of the kit's skills
   ci            (ci only) each installed agent lists the skills nak linked, without signing in
 """
@@ -26,10 +26,8 @@ import hashlib
 import json
 import os
 import platform
-import re
 import shutil
 import subprocess
-import tomllib
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -203,25 +201,18 @@ def _agent_checks(st: State, snap: dict | None, out: list[Check]):
         f.write_text(json.dumps(snap, indent=2) + "\n", encoding="utf-8")
 
 
-PROMPT_KEYS_JSON = ("outputStyle", "systemPrompt", "customSystemPrompt")
-PROMPT_KEYS_TOML = ("instructions", "model_instructions_file", "experimental_instructions_file")
+PROMPT_KEYS = ("outputStyle", "systemPrompt", "customSystemPrompt")
 
 
 def _prompt_checks(st: State, out: list[Check]):
     found = False
     for a, agent in st.agents.items():
-        f = agent.paths.get("settings")
-        if f is None or not f.is_file():
-            continue
+        f = agent.paths["settings"]
         try:
-            if f.suffix == ".json":
-                data = json.loads(f.read_text(encoding="utf-8-sig"))
-                keys = [k for k in PROMPT_KEYS_JSON if isinstance(data, dict) and data.get(k)]
-            else:
-                data = tomllib.loads(f.read_text(encoding="utf-8"))
-                keys = [k for k in PROMPT_KEYS_TOML if data.get(k)]
-        except (ValueError, tomllib.TOMLDecodeError):
+            data = json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else {}
+        except ValueError:
             continue
+        keys = [k for k in PROMPT_KEYS if isinstance(data, dict) and data.get(k)]
         for k in keys:
             found = True
             out.append(Check("prompt", "warn", f"{agent.name}: {k} is set in {f}; it replaces or edits the agent's "
@@ -279,8 +270,8 @@ def _mcp_checks(st: State, out: list[Check]):
     servers = [s for s in mcp.load_servers(st.repo, []) if s.enabled and s.url and not s.token_env]
     if servers:
         names = ", ".join(s.name for s in servers)
-        out.append(Check("mcp", "ok", f"sign in once per agent for {names} (Claude Code: /mcp; Codex: codex mcp login "
-                                      "<name>; Antigravity: its MCP servers panel); sign-ins aren't synced"))
+        out.append(Check("mcp", "ok", f"sign in once on each machine for {names} (/mcp in Claude Code); "
+                                      "sign-ins aren't synced"))
     else:
         out.append(Check("mcp", "ok", "no MCP server needs a sign-in"))
 
@@ -296,14 +287,8 @@ def _plugin_skill_names(root: Path) -> dict[str, str]:
 
 def _plugin_checks(st: State, out: list[Check]):
     from nak.core import plugins as pl
-    roots = {"Claude Code": pl._claude_dir() / "plugins",
-             "Codex": paths.home() / ".codex" / "plugins",
-             "Antigravity": paths.home() / ".gemini" / "config" / "plugins"}
-    clashes = []
-    for agent, root in roots.items():
-        for name, where in sorted(_plugin_skill_names(root).items()):
-            if name in st.skills:
-                clashes.append(f"{agent} plugin skill {name} ({where}) has the same name as the kit's {name}")
+    clashes = [f"Claude Code plugin skill {name} ({where}) has the same name as the kit's {name}"
+               for name, where in sorted(_plugin_skill_names(pl._claude_dir() / "plugins").items()) if name in st.skills]
     for c in clashes:
         out.append(Check("plugins", "warn", c + "; keep one (each capability from one place)"))
     if not clashes:
@@ -312,8 +297,9 @@ def _plugin_checks(st: State, out: list[Check]):
 
 # ---------------------------------------------------------------- ci: agents list nak's links
 
-def _claude_lists(cwd: Path, env: dict) -> list[str] | None:
-    exe = shutil.which("claude", path=env.get("PATH"))
+def _lists(cli: str, cwd: Path, env: dict) -> list[str] | None:
+    """The skills in a print session's init event; None if the CLI isn't installed."""
+    exe = shutil.which(cli, path=env.get("PATH"))
     if exe is None:
         return None
     r = subprocess.run([exe, "-p", "hi", "--output-format", "stream-json", "--verbose", "--max-turns", "1"],
@@ -329,29 +315,15 @@ def _claude_lists(cwd: Path, env: dict) -> list[str] | None:
     return []
 
 
-def _codex_lists(cwd: Path, env: dict) -> list[str] | None:
-    exe = shutil.which("codex", path=env.get("PATH"))
-    if exe is None:
-        return None
-    r = subprocess.run([exe, "debug", "prompt-input", "hi"], cwd=cwd, env=env, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
-    return re.findall(r"^- ([\w.-]+): .*?\(file: ", r.stdout.replace("\\n", "\n"), re.M)
-
-
 def _ci_checks(st: State, out: list[Check]):
     import tempfile
     cwd = Path(tempfile.mkdtemp(prefix="nak-doctor-"))
     env = dict(os.environ)
     try:
-        listers = {"claude": lambda: _claude_lists(cwd, env),
-                   "codex": lambda: _codex_lists(cwd, env)}
         for a, agent in st.agents.items():
             want = sorted(s.name for s in st.active[a])
-            if a not in listers:
-                out.append(Check("ci", "warn", f"{agent.name}: no way to list its skills without signing in; skipped"))
-                continue
             try:
-                seen = listers[a]()
+                seen = _lists(agent.cli, cwd, env)
             except (OSError, subprocess.TimeoutExpired) as e:
                 out.append(Check("ci", "error", f"{agent.name}: listing its skills failed: {e}"))
                 continue

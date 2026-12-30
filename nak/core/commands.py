@@ -14,9 +14,7 @@ nak changes or removes only what it added. Something of the same name that nak d
 add is a conflict and is left alone. A changed spec is removed and added again.
 
 With NAK_HOME set (tests, dry runs, --home), a command runs only if its env points the CLI
-into that home (Claude Code's CLAUDE_CONFIG_DIR, Codex's CODEX_HOME). A CLI that can't be
-redirected (Antigravity's `agy plugin`, which always writes the real ~/.gemini) is a
-conflict in the plan and is never run, so a scratch apply can't reach the real home.
+into that home (Claude Code's CLAUDE_CONFIG_DIR), so a scratch apply can't reach the real one.
 """
 from __future__ import annotations
 
@@ -54,11 +52,6 @@ def redirected(env: dict) -> bool:
         return True
     home = paths.home()
     return bool(env) and all(Path(v).resolve().is_relative_to(home) for v in env.values())
-
-
-def _not_redirected(agent: str) -> str:
-    return (f"{agent}'s CLI can't be pointed at NAK_HOME ({paths.home()}); skipped so it never "
-            "writes the real home")
 
 
 def spec_hash(spec) -> str:
@@ -127,9 +120,6 @@ def build(wants: list[CmdWant], present) -> tuple[list[CmdStep], list[CmdConflic
         now = there(w.agent, w.kind)
         rec = owned.get(w.key)
         h = spec_hash(w.spec)
-        if not redirected(w.env):
-            conflicts.append(CmdConflict(w.agent, w.kind, w.name, _not_redirected(w.agent)))
-            continue
         if now is None:
             conflicts.append(CmdConflict(w.agent, w.kind, w.name, "can't see what's installed (is its CLI on PATH?); skipped"))
             continue
@@ -149,9 +139,6 @@ def build(wants: list[CmdWant], present) -> tuple[list[CmdStep], list[CmdConflic
         if key in wanted_keys:
             continue
         agent, kind, name = key.split(":", 2)
-        if not redirected(rec.get("env") or {}):
-            conflicts.append(CmdConflict(agent, kind, name, _not_redirected(agent)))
-            continue
         now = there(agent, kind)
         if now is not None and name in now:
             steps.append(CmdStep(agent, kind, name, "remove", rec["remove"], rec["add"], rec.get("env") or {},
@@ -182,7 +169,7 @@ def run_argv(argv: list[str], env: dict) -> subprocess.CompletedProcess:
 
 
 def _run_all(cmds: list[list[str]], env: dict):
-    if cmds and not redirected(env):        # last guard: build() already skips these
+    if cmds and not redirected(env):
         raise CommandError("real_home", f"refusing `{' '.join(cmds[0])}`: with NAK_HOME set it would write "
                                         "the real home (its CLI can't be pointed elsewhere)")
     for argv in cmds:

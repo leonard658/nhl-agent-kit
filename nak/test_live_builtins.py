@@ -1,14 +1,12 @@
 """Live check of builtins.toml (opt-in: pytest -m live). Phase 5's "done when".
 
-In a scratch home (never the real one), each agent's settings file starts with keys of
-the user's own. nak applies a builtins.toml that turns one bundled skill off; the agent
+In a scratch home (never the real one), Claude Code's settings file starts with keys of
+the user's own. nak applies a builtins.toml that turns one bundled skill off; Claude Code
 must stop listing it, every other key must be unchanged, and after `nak undo` the file
 is byte-identical and the skill is listed again.
 
   Claude Code  CLAUDE_CONFIG_DIR = <scratch>/.claude (holds a copy of the sign-in);
                the init event's skills list (no Skill call needed)
-  Codex        CODEX_HOME = <scratch>/.codex (a copy of auth.json);
-               `codex debug prompt-input` (no model call)
 
 The scratch folders hold copies of the sign-in and are deleted afterwards.
 """
@@ -17,7 +15,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -28,7 +25,6 @@ from nak.test_live_canary import require_signed_in
 
 REPO = Path(__file__).resolve().parents[1]
 CLAUDE_SKILL = "simplify"           # bundled with Claude Code 2.1.316
-CODEX_SKILL = "imagegen"            # a Codex system skill (0.153.4)
 
 
 def scratch_repo(tmp_path: Path, builtins: str) -> Path:
@@ -61,15 +57,6 @@ def claude_skills(project: Path, env: dict) -> list[str]:
     raise AssertionError(f"no init event: {r.stdout[-400:]} {r.stderr[-400:]}")
 
 
-def codex_skills(project: Path, env: dict) -> list[str]:
-    import re
-    exe = shutil.which("codex", path=env.get("PATH"))
-    r = subprocess.run([exe, "debug", "prompt-input", "hi"], cwd=project, env=env, stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, encoding="utf-8", timeout=120)
-    assert r.returncode == 0, r.stderr[-400:]
-    return re.findall(r"^- ([\w-]+): .*?\(file: ", r.stdout.replace("\\n", "\n"), re.M)
-
-
 @pytest.mark.live
 def test_claude_bundled_skill_off(tmp_path, real_env):
     env = liveproof.agent_env(real_env, tmp_path, REPO)
@@ -98,33 +85,3 @@ def test_claude_bundled_skill_off(tmp_path, real_env):
         assert CLAUDE_SKILL in claude_skills(project, env)
     finally:
         shutil.rmtree(home, ignore_errors=True)                                    # holds a copy of the sign-in
-
-
-@pytest.mark.live
-def test_codex_system_skill_off(tmp_path, real_env):
-    env = liveproof.agent_env(real_env, tmp_path, REPO)
-    require_signed_in("codex", env)
-    home, project = tmp_path / "home", tmp_path / "project"
-    cx = home / ".codex"
-    cx.mkdir(parents=True)
-    project.mkdir()
-    shutil.copy(Path(REAL_HOME) / ".codex" / "auth.json", cx / "auth.json")
-    config = cx / "config.toml"
-    config.write_text('model = "gpt-5.6-luna"\n\n[tui]\nnotifications = false\n', encoding="utf-8")
-    # only `codex debug prompt-input` runs here (no commands), so no sandbox is set up
-    before = config.read_bytes()
-    env = {**env, "CODEX_HOME": str(cx)}
-    repo = scratch_repo(tmp_path, f'[codex]\ndisable = ["{CODEX_SKILL}"]\n')
-    try:
-        control = codex_skills(project, env)
-        assert CODEX_SKILL in control
-        nak(home, repo, "apply", "--yes")
-        t = tomllib.loads(config.read_text(encoding="utf-8"))
-        assert t["model"] == "gpt-5.6-luna" and t["tui"] == {"notifications": False}
-        after = codex_skills(project, env)
-        assert CODEX_SKILL not in after and set(control) - {CODEX_SKILL} == set(after)
-        nak(home, repo, "undo")
-        assert config.read_bytes() == before
-        assert CODEX_SKILL in codex_skills(project, env)
-    finally:
-        shutil.rmtree(home, ignore_errors=True)

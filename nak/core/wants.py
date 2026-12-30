@@ -2,27 +2,18 @@
 
     kwargs, problems = wants.collect(st)      # -> files.build(**kwargs)
 
-One section per kind of content, each driven by a targets.toml key that names how that
-agent takes it (agents are data):
+One section per kind of content; targets.toml says where each agent takes it:
 
-  builtins.toml   targets.toml `builtins`:
-                    "skill-overrides"  Claude Code settings.json: skillOverrides.<name>,
-                                       disableBundledSkills
-                    "skills-config"    Codex config.toml block: [[skills.config]] name/enabled,
-                                       [skills.bundled] enabled
-                    missing            the agent has no control; its section is ignored (warning)
-
-  instructions/global.md  targets.toml `instructions` and `import`: "@{path}"-style
-                  templates add one import line to the agent's instructions file; "copy"
-                  writes the text in a marked block (Codex can't import). An empty or
-                  missing global.md writes nothing, and nak's own line or block comes out.
-  roles/*.md      targets.toml `agents`, `agent_format` (nak/core/roles.py): one generated
-                  file per agent; nak removes its own files no role wants any more
-  hooks/hooks.yaml targets.toml `hooks`, `hooks_format`, `hook_events` (nak/core/hooks.py)
-  permissions/    targets.toml `permissions`: "json" merges permissions/<agent>.json into
-                  the agent's settings file key by key (lists item by item); "toml-block"
-                  puts permissions/<agent>.toml into nak's block in its config file.
-                  Keys that would replace the system prompt stop the plan.
+  builtins.toml   settings.json skillOverrides.<name> and disableBundledSkills
+  instructions/global.md  one import line (targets.toml `import`) in the agent's `instructions`
+                  file. An empty or missing global.md writes nothing, and nak's own line
+                  comes out.
+  roles/*.md      one generated file per agent in its `agents` folder (nak/core/roles.py); nak
+                  removes its own files no role wants any more
+  hooks/hooks.yaml  entries in the agent's `hooks` file (nak/core/hooks.py)
+  permissions/    permissions/<agent>.json merged into the agent's settings file key by key
+                  (lists item by item). Keys that would replace the system prompt stop the plan.
+  mcp.yaml, plugins.toml  commands of the agent's own CLI (nak/core/mcp.py, plugins.py)
 
 Problems at level "error" stop the plan (a broken file must not half-apply).
 """
@@ -31,13 +22,12 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from nak.core.files import BlockWant, JsonWant, LineWant, TextWant
+from nak.core.files import JsonWant, LineWant
 from nak.core.state import Problem, State
 
 OVERRIDES = ("on", "name-only", "user-invocable-only", "off")
 # Keys that replace or edit an agent's built-in system prompt: never merged (README "Global instructions").
-PROMPT_KEYS = {"outputStyle", "systemPrompt", "system_prompt", "instructions", "model_instructions_file",
-               "experimental_instructions_file", "customSystemPrompt"}
+PROMPT_KEYS = {"outputStyle", "systemPrompt", "system_prompt", "customSystemPrompt"}
 
 
 def _toml(repo: Path, name: str, problems: list[Problem]) -> dict:
@@ -54,7 +44,7 @@ def _toml(repo: Path, name: str, problems: list[Problem]) -> dict:
 # ---------------------------------------------------------------- builtins.toml
 
 def builtins_policy(st: State, problems: list[Problem]) -> dict[str, dict]:
-    """agent -> its checked builtins.toml section (only agents that can take it)."""
+    """agent -> its checked builtins.toml section."""
     data = _toml(st.repo, "builtins.toml", problems)
     out = {}
     for agent, sec in data.items():
@@ -65,62 +55,33 @@ def builtins_policy(st: State, problems: list[Problem]) -> dict[str, dict]:
         if agent not in st.agents:
             problems.append(Problem("warning", "unknown_agent", f"{where}: no such agent in targets.toml; ignored"))
             continue
-        how = st.agents[agent].config.get("builtins")
-        if not how:
-            problems.append(Problem("warning", "no_builtins_control",
-                                    f"{where}: {st.agents[agent].name} has no setting for its built-in skills; ignored"))
-            continue
-        ok = _check_builtins(how, sec, where, problems)
-        if ok:
-            out[agent] = {"how": how, **sec}
+        if _check_builtins(sec, where, problems):
+            out[agent] = sec
     return out
 
 
-def _check_builtins(how: str, sec: dict, where: str, problems: list[Problem]) -> bool:
-    allowed = {"skill-overrides": {"disable_bundled", "overrides"},
-               "skills-config": {"bundled", "disable"}}.get(how)
-    if allowed is None:
-        problems.append(Problem("error", "bad_targets", f"targets.toml builtins = '{how}' isn't a known kind"))
-        return False
-    bad = sorted(set(sec) - allowed)
+def _check_builtins(sec: dict, where: str, problems: list[Problem]) -> bool:
+    bad = sorted(set(sec) - {"disable_bundled", "overrides"})
     if bad:
         problems.append(Problem("error", "bad_builtins", f"{where}: unknown key(s) {', '.join(bad)} "
-                                                         f"(this agent takes {', '.join(sorted(allowed))})"))
+                                                         "(it takes disable_bundled, overrides)"))
         return False
-    for k in ("disable_bundled", "bundled"):
-        if k in sec and not isinstance(sec[k], bool):
-            problems.append(Problem("error", "bad_builtins", f"{where}: {k} must be true or false"))
-            return False
+    if not isinstance(sec.get("disable_bundled", False), bool):
+        problems.append(Problem("error", "bad_builtins", f"{where}: disable_bundled must be true or false"))
+        return False
     ov = sec.get("overrides", {})
     if not isinstance(ov, dict) or not all(isinstance(v, str) and v in OVERRIDES for v in ov.values()):
         problems.append(Problem("error", "bad_builtins", f"{where}: overrides values must be one of {', '.join(OVERRIDES)}"))
-        return False
-    dis = sec.get("disable", [])
-    if not isinstance(dis, list) or not all(isinstance(n, str) and n.strip() for n in dis):
-        problems.append(Problem("error", "bad_builtins", f"{where}: disable must be a list of skill names"))
         return False
     return True
 
 
 def _builtins_wants(st: State, problems: list[Problem], out: dict):
     for agent, pol in builtins_policy(st, problems).items():
-        a = st.agents[agent]
-        settings = a.paths.get("settings")
-        if settings is None:
-            problems.append(Problem("error", "bad_targets", f"targets.toml [{agent}] needs settings for builtins"))
-            continue
-        if pol["how"] == "skill-overrides":
-            keys = {("skillOverrides", n): v for n, v in sorted((pol.get("overrides") or {}).items())}
-            if pol.get("disable_bundled"):
-                keys[("disableBundledSkills",)] = True
-            out["json_wants"].append(JsonWant(settings, agent, keys=keys, what="built-in skills"))
-        else:
-            parts = []
-            if pol.get("bundled") is False:
-                parts.append("[skills.bundled]\nenabled = false")
-            for n in pol.get("disable") or []:
-                parts.append(f'[[skills.config]]\nname = "{n}"\nenabled = false')
-            out["block_wants"].append(BlockWant(settings, agent, [("built-in skills (builtins.toml)", "\n\n".join(parts))]))
+        keys = {("skillOverrides", n): v for n, v in sorted((pol.get("overrides") or {}).items())}
+        if pol.get("disable_bundled"):
+            keys[("disableBundledSkills",)] = True
+        out["json_wants"].append(JsonWant(st.agents[agent].paths["settings"], agent, keys=keys, what="built-in skills"))
 
 
 # ---------------------------------------------------------------- permissions/
@@ -152,40 +113,30 @@ def _prompt_keys(data, path=()) -> list[str]:
 
 def _permission_wants(st: State, problems: list[Problem], out: dict):
     import json
-    d = st.repo / "permissions"
-    if not d.is_dir():
-        return
+    for f in sorted((st.repo / "permissions").glob("*")):
+        if f.suffix.lower() != ".md" and f.name not in {f"{a}.json" for a in st.agents}:
+            problems.append(Problem("warning", "unused_permissions", f"permissions/{f.name} is ignored: nak reads "
+                                    f"only permissions/<agent>.json for an agent in targets.toml", f))
     for agent_id, agent in st.agents.items():
-        how = agent.config.get("permissions")
-        files = [f for f in (d / f"{agent_id}.json", d / f"{agent_id}.toml") if f.is_file()]
-        if not files:
+        rel = f"permissions/{agent_id}.json"
+        f = st.repo / rel
+        if not f.is_file():
             continue
-        rel = f"permissions/{files[0].name}"
-        if not how:
-            problems.append(Problem("warning", "no_permissions", f"{rel}: {agent.name} has no permissions key in "
-                                                                 "targets.toml; not merged"))
-            continue
-        f = files[0]
-        settings = agent.paths.get("settings")
         try:
-            data = json.loads(f.read_text(encoding="utf-8")) if f.suffix == ".json" else \
-                tomllib.loads(f.read_text(encoding="utf-8"))
-        except (ValueError, tomllib.TOMLDecodeError) as e:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError as e:
             problems.append(Problem("error", "bad_permissions", f"{rel}: {e}", f))
+            continue
+        if not isinstance(data, dict):
+            problems.append(Problem("error", "bad_permissions", f"{rel}: must be a JSON object", f))
             continue
         bad = _prompt_keys(data)
         if bad:
             problems.append(Problem("error", "system_prompt_key", f"{rel}: {', '.join(bad)} would replace "
                                                                   f"{agent.name}'s built-in system prompt; nak never sets it", f))
             continue
-        if how == "json" and f.suffix == ".json" and isinstance(data, dict):
-            keys, items = _flatten(data)
-            out["json_wants"].append(JsonWant(settings, agent_id, keys=keys, items=items, what="permissions"))
-        elif how == "toml-block" and f.suffix == ".toml":
-            out["block_wants"].append(BlockWant(settings, agent_id, [(f"permissions ({rel})", f.read_text(encoding="utf-8"))]))
-        else:
-            problems.append(Problem("error", "bad_permissions", f"{rel}: {agent.name} takes permissions as "
-                                                                f"{'a .json object' if how == 'json' else 'a .toml file'}", f))
+        keys, items = _flatten(data)
+        out["json_wants"].append(JsonWant(agent.paths["settings"], agent_id, keys=keys, items=items, what="permissions"))
 
 
 # ---------------------------------------------------------------- instructions/global.md
@@ -196,25 +147,15 @@ def _instruction_wants(st: State, problems: list[Problem], out: dict):
     if not text.strip():
         return                                              # empty means untouched
     for agent_id, agent in st.agents.items():
-        target, how = agent.paths.get("instructions"), agent.config.get("import")
-        if target is None or not how:
-            continue
-        if how == "copy":
-            out["text_wants"].append(TextWant(target, agent_id, text))
-        elif "{path}" in how:
-            out["line_wants"].append(LineWant(target, agent_id, how.replace("{path}", g.resolve().as_posix()),
-                                              "instructions"))
-        else:
-            problems.append(Problem("error", "bad_targets", f"targets.toml [{agent_id}] import must be a template "
-                                                            "with {path} or \"copy\""))
+        line = agent.config["import"].replace("{path}", g.resolve().as_posix())
+        out["line_wants"].append(LineWant(agent.paths["instructions"], agent_id, line, "instructions"))
 
 
 # ---------------------------------------------------------------- entry point
 
 def collect(st: State) -> tuple[dict, list[Problem]]:
     from nak.core import hooks, roles
-    out = {"json_wants": [], "block_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {},
-           "text_wants": [], "cmd_wants": []}
+    out = {"json_wants": [], "file_wants": [], "line_wants": [], "managed_dirs": {}, "cmd_wants": []}
     problems: list[Problem] = []
     _builtins_wants(st, problems, out)
     _instruction_wants(st, problems, out)

@@ -18,8 +18,6 @@ from textual.widgets import DataTable, Select, Static, TextArea                 
 from nak.core import ops, status                                                   # noqa: E402
 from nak.tui.app import AskScreen, ConfirmScreen, NakApp, TextScreen, plan_lines   # noqa: E402
 
-AGENTS = ("claude", "codex", "antigravity")
-
 
 def add_skill(repo, rel, body="Body.\n"):
     d = repo / rel
@@ -30,7 +28,7 @@ def add_skill(repo, rel, body="Body.\n"):
 
 @pytest.fixture
 def world(fake_repo, fake_home, monkeypatch):
-    """kit-canary linked everywhere; lib-skill in the library; cc-only for Claude.
+    """kit-canary linked; lib-skill and cc-only in the library.
     Profiles: default (kit-canary), other (lib-skill)."""
     add_skill(fake_repo, "core/lib-skill", "LIB-SKILL-BODY\n")
     add_skill(fake_repo, "agents/claude/cc-only")
@@ -38,8 +36,7 @@ def world(fake_repo, fake_home, monkeypatch):
     ops.apply(ops.make_plan()[1])
 
     def fake_status(agents):
-        return {a: status.AgentStatus(a, ag.name, ag.cli, a != "antigravity",
-                                      True if a == "claude" else None, "fake") for a, ag in agents.items()}
+        return {a: status.AgentStatus(a, ag.name, ag.cli, True, True, "fake") for a, ag in agents.items()}
     monkeypatch.setattr(status, "all_status", fake_status)
     return fake_repo
 
@@ -99,9 +96,8 @@ def default(repo):
     return repo / "profiles" / "default.txt"
 
 
-def linked(home, agent, name):
-    folder = {"claude": ".claude/skills", "codex": ".agents/skills", "antigravity": ".gemini/config/skills"}[agent]
-    return os.path.lexists(home / folder / name)
+def linked(home, name):
+    return os.path.lexists(home / ".claude" / "skills" / name)
 
 
 # ---------------------------------------------------------------- skills tab
@@ -110,7 +106,10 @@ def linked(home, agent, name):
 async def check_start(app, pilot):
     assert app.query_one("TabbedContent").active == "launch" and app.focused.id == "launch-start"
     assert cell(app, "kit-canary", "on") == "on" and cell(app, "lib-skill", "on") == "off"
-    assert cell(app, "cc-only", "agents") == "claude" and cell(app, "lib-skill", "agents") == "all"
+    assert [str(c.label) for c in table(app, "skills-table").ordered_columns] == \
+        ["skill", "group", "in default", "description"]
+    tabs = [p.id for p in app.query("TabPane")]
+    assert "agents" not in tabs and tabs[0] == "launch"
     assert plan_text(app) == "Everything is applied"
     await pilot.press("a")
     assert status_text(app) == "Nothing to apply."
@@ -126,16 +125,16 @@ async def toggle_then_apply(app, pilot, home, repo):
     await pilot.press("space")
     assert default(repo).read_text() == "kit-canary\nlib-skill\n"
     assert cell(app, "lib-skill", "on") == "on" and "in profiles/default.txt" in status_text(app)
-    assert plan_text(app).startswith("3 changes not applied") and "+ link   lib-skill → " in plan_text(app)
-    assert not linked(home, "claude", "lib-skill")                # the profile changed, the agents didn't
+    assert plan_text(app).startswith("1 change not applied to Claude Code: a reviews") and "+ link   lib-skill" in plan_text(app)
+    assert not linked(home, "lib-skill")                # the profile changed, Claude Code's folder didn't
     await pilot.press("a")
     assert isinstance(app.screen, ConfirmScreen)
-    assert "+ link   lib-skill → " in app.screen.query_one(TextArea).text
+    assert "+ link   lib-skill" in app.screen.query_one(TextArea).text
     await pilot.press("n")
-    assert not linked(home, "claude", "lib-skill") and "Cancelled" in status_text(app)
+    assert not linked(home, "lib-skill") and "Cancelled" in status_text(app)
     await apply(app, pilot)
-    assert all(linked(home, a, "lib-skill") for a in AGENTS)
-    assert "Applied: 3 steps" in status_text(app) and plan_text(app) == "Everything is applied"
+    assert linked(home, "lib-skill")
+    assert "Applied: 1 step " in status_text(app) and plan_text(app) == "Everything is applied"
 
 
 def test_space_edits_the_profile_and_a_applies_after_a_confirm(world, fake_home, fake_repo):
@@ -226,31 +225,17 @@ async def stale(app, pilot, home):
     ops.set_in_profile("kit-canary", False)                       # changed while the plan is on screen
     await pilot.press("y")
     await pilot.pause()
-    assert "stale_plan" in status_text(app) and not linked(home, "claude", "lib-skill")
+    assert "stale_plan" in status_text(app) and not linked(home, "lib-skill")
     assert "- link   kit-canary" in plan_text(app)
     await apply(app, pilot)
-    assert linked(home, "claude", "lib-skill") and not linked(home, "claude", "kit-canary")
+    assert linked(home, "lib-skill") and not linked(home, "kit-canary")
 
 
 def test_apply_after_an_outside_change_refuses_then_works(world, fake_home):
     stale(fake_home)
 
 
-# ---------------------------------------------------------------- agents, profiles, history
-
-@tui()
-async def agents_tab(app, pilot):
-    await app.workers.wait_for_complete()
-    await pilot.pause()
-    t = table(app, "agents-table")
-    assert [str(t.get_cell("claude", c)) for c in t.columns][:3] == ["Claude Code", "signed in", "1 / 1"]
-    assert str(t.get_row("antigravity")[1]) == "not installed"
-    assert str(t.get_row("codex")[1]) == "unknown"
-
-
-def test_agents_tab(world):
-    agents_tab()
-
+# ---------------------------------------------------------------- profiles, history
 
 @tui()
 async def profiles(app, pilot, home, repo):
@@ -264,7 +249,7 @@ async def profiles(app, pilot, home, repo):
     assert "Profile is now other (was default)" in status_text(app)
     assert "+ link   lib-skill" in plan_text(app) and "- link   kit-canary" in plan_text(app)
     await apply(app, pilot)
-    assert linked(home, "claude", "lib-skill") and not linked(home, "claude", "kit-canary")
+    assert linked(home, "lib-skill") and not linked(home, "kit-canary")
     await pilot.press("s")
     assert isinstance(app.screen, AskScreen)
     await pilot.press(*"mine", "enter")
@@ -293,7 +278,7 @@ async def history(app, pilot, home):
     app.query_one("TabbedContent").active = "history"
     t.focus()
     await pilot.press("u")
-    assert not linked(home, "claude", "lib-skill") and "Undid" in status_text(app)
+    assert not linked(home, "lib-skill") and "Undid" in status_text(app)
     assert str(t.get_row_at(0)[1]) == "undone"
     await pilot.press("u", "u")
     assert "nothing_to_undo" in status_text(app)
@@ -306,8 +291,8 @@ def test_history_tab_and_undo(world, fake_home):
 # ---------------------------------------------------------------- launch
 
 @pytest.fixture
-def fake_agents(tmp_path, monkeypatch):
-    """claude / codex / agy programs on PATH that record their arguments and exit 5."""
+def fake_claude(tmp_path, monkeypatch):
+    """A claude program on PATH that records its arguments and exits 5."""
     bindir = tmp_path / "fakebin"
     bindir.mkdir()
     record = tmp_path / "launched.json"
@@ -316,13 +301,12 @@ def fake_agents(tmp_path, monkeypatch):
                       "with open(os.environ['NAK_FAKE_RECORD'], 'a') as f:\n"
                       "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                       "sys.exit(5)\n")
-    for name in ("claude", "codex", "agy"):
-        if sys.platform == "win32":
-            (bindir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n')
-        else:
-            f = bindir / name
-            f.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
-            f.chmod(0o755)
+    if sys.platform == "win32":
+        (bindir / "claude.cmd").write_text(f'@"{sys.executable}" "{script}" %*\r\n')
+    else:
+        f = bindir / "claude"
+        f.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        f.chmod(0o755)
     monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("NAK_FAKE_RECORD", str(record))
     return record
@@ -332,75 +316,79 @@ def launch_info(app):
     return str(app.query_one("#launch-info", Static).render())
 
 
-async def choose(app, pilot, agent, profile):
+async def choose(app, pilot, profile):
     app.query_one("TabbedContent").active = "launch"
-    app.query_one("#launch-agent", Select).value = agent
-    await pilot.pause()
     app.query_one("#launch-profile", Select).value = profile
     await pilot.pause()
 
 
-@tui()
-async def launch_choices(app, pilot):
-    await choose(app, pilot, "claude", "other")
-    assert launch_info(app) == "Skills from other: lib-skill"
-    assert not app.query_one("#launch-start").disabled
-    await choose(app, pilot, "codex", "default")
-    assert not app.query_one("#launch-start").disabled and launch_info(app) == "Skills from default: kit-canary"
-    await choose(app, pilot, "codex", "limited")                  # nothing nak applies would fix this
-    assert app.query_one("#launch-start").disabled
-    assert "Can't start: Codex can't limit a session's tools" in launch_info(app)
+def set_state(monkeypatch, installed, signed_in):
+    monkeypatch.setattr(status, "all_status", lambda agents: {
+        a: status.AgentStatus(a, ag.name, ag.cli, installed, signed_in, "fake") for a, ag in agents.items()})
 
 
-def test_launch_tab_greys_out_what_an_agent_cant_do(world):
-    (world / "profiles" / "limited.toml").write_text('skills = ["lib-skill"]\ntools = ["read"]\n')
-    launch_choices()
-
-
-@tui()
-async def set_up_codex(app, pilot, home):
+async def settle(app, pilot):
     await app.workers.wait_for_complete()
-    await choose(app, pilot, "codex", "other")
+    await pilot.pause()
+
+
+@tui()
+async def launch_choices(app, pilot, home):
+    await settle(app, pilot)
+    assert not app.query("#launch-agent")                         # one agent: nothing asks which
     start = app.query_one("#launch-start")
-    shown = lambda: app.query_one("#launch-contents", TextArea).text
-    assert str(start.label) == "Set up" and not start.disabled
-    assert "[ ] 1. codex is installed and signed in (now: unknown)" in shown()
-    assert "[ ] 2. Make other this machine's profile (now default)" in shown() and "[ ] 3. Apply it" in shown()
-    start.focus()
-    await pilot.press("enter")
-    assert isinstance(app.screen, ConfirmScreen) and "every agent" in app.screen.query_one(TextArea).text
-    await pilot.press("n")                                        # says no: nothing happens
-    assert ops.load().profile == "default" and "Cancelled" in status_text(app)
-    await pilot.press("enter", "y")
-    await pilot.pause()
-    assert ops.load().profile == "other"
-    assert isinstance(app.screen, ConfirmScreen) and "+ link   lib-skill" in app.screen.query_one(TextArea).text
-    await pilot.press("n")                                        # stops half way: step 2 stays done
-    assert not linked(home, "codex", "lib-skill") and "[x] 2. Make other this machine's profile" in shown()
-    await pilot.press("enter", "y")                               # goes on from the plan
-    await pilot.pause()
-    assert linked(home, "codex", "lib-skill") and not linked(home, "codex", "kit-canary")
-    assert str(start.label) == "Start" and "codex is ready: Start." in status_text(app)
-    await app.workers.wait_for_complete()
-    await pilot.pause()
-    assert "Tools of codex with other" in shown()
+    for profile, skills in (("other", "lib-skill"), ("default", "kit-canary"), ("limited", "lib-skill")):
+        await choose(app, pilot, profile)
+        assert not start.disabled and str(start.label) == "Start"
+        assert launch_info(app) == f"Skills from {profile}: {skills}"
+    assert ops.load().profile == "default" and not linked(home, "lib-skill")   # nothing switched or applied
 
 
-def test_launch_walks_through_what_codex_needs(world, fake_home):
-    set_up_codex(fake_home)
+def test_any_profile_can_start_without_applying_it(world, fake_home):
+    (world / "profiles" / "limited.toml").write_text('skills = ["lib-skill"]\ntools = ["read"]\n')
+    launch_choices(fake_home)
 
 
 @tui()
-async def launch_defaults(app, pilot, agent, profile):
-    assert (app.query_one("#launch-agent", Select).value, app.query_one("#launch-profile", Select).value) == (agent, profile)
+async def not_installed(app, pilot, record, monkeypatch):
+    await settle(app, pilot)
+    start = app.query_one("#launch-start")
+    assert start.disabled and contents_shown(app) == ""
+    assert launch_info(app).startswith("Can't start: Claude Code isn't installed, or `claude` isn't on PATH.")
+    await app.run_action("launch")
+    assert not record.exists()
+    set_state(monkeypatch, True, True)                            # installed meanwhile
+    await pilot.press("r")
+    await settle(app, pilot)
+    assert not start.disabled and launch_info(app) == "Skills from default: kit-canary"
 
 
-def test_launch_starts_from_the_last_session(world, fake_agents):
-    launch_defaults("claude", "default")
+def test_launch_says_claude_code_is_not_installed(world, fake_claude, monkeypatch):
+    set_state(monkeypatch, False, None)
+    not_installed(fake_claude, monkeypatch)
+
+
+@tui()
+async def signed_out(app, pilot):
+    await settle(app, pilot)
+    assert "Claude Code is signed out; it asks you to sign in when it starts." in launch_info(app)
+    assert not app.query_one("#launch-start").disabled
+
+
+def test_launch_says_claude_code_is_signed_out(world, monkeypatch):
+    set_state(monkeypatch, True, False)
+    signed_out()
+
+
+@tui()
+async def launch_defaults(app, pilot, profile):
+    assert app.query_one("#launch-profile", Select).value == profile
+
+
+def test_launch_starts_from_the_last_session(world, fake_claude):
+    launch_defaults("default")
     ops.run("claude", "other")
-    launch_defaults("claude", "other")
-    ops.run("codex", "default")
-    launch_defaults("codex", "default")
+    launch_defaults("other")
 
 
 @tui()
@@ -413,7 +401,7 @@ async def launch_run(app, pilot, record, home):
         yield
         handed.append("out")
     app.hand_over = hand_over
-    await choose(app, pilot, "claude", "other")
+    await choose(app, pilot, "other")
     expected = app.check_launch()
     await pilot.click("#launch-start")
     await pilot.pause()
@@ -423,26 +411,13 @@ async def launch_run(app, pilot, record, home):
     folder = Path(expected["session_dir"])
     assert (folder / ".claude" / "skills" / "lib-skill").exists()
     assert json.loads((folder / "settings.json").read_text()) == {"skillOverrides": {"kit-canary": "off"}}
-    assert "claude exited with code 5" in status_text(app)
+    assert "Claude Code exited with code 5" in status_text(app)
     assert ops.last_launch() == {"agent": "claude", "profile": "other"}
-    assert linked(home, "claude", "kit-canary") and not linked(home, "claude", "lib-skill")   # global set untouched
+    assert linked(home, "kit-canary") and not linked(home, "lib-skill")   # global set untouched
 
 
-def test_launch_starts_the_agent_with_the_session_flags(world, fake_agents, fake_home):
-    launch_run(fake_agents, fake_home)
-
-
-@tui()
-async def launch_refused(app, pilot, record):
-    handed = []
-    app.hand_over = lambda: handed.append(1) or contextlib.nullcontext()
-    await choose(app, pilot, "codex", "other")
-    await app.run_action("launch")
-    assert not record.exists() and handed == []                   # the terminal is never handed over
-
-
-def test_launch_never_starts_a_refused_session(world, fake_agents):
-    launch_refused(fake_agents)
+def test_launch_starts_the_agent_with_the_session_flags(world, fake_claude, fake_home):
+    launch_run(fake_claude, fake_home)
 
 
 # ---------------------------------------------------------------- bare nak
@@ -501,14 +476,14 @@ async def context(app, pilot):
     await pilot.pause()
     t = table(app, "context-table")
     rows = [tuple(str(c) for c in t.get_row_at(i)) for i in range(t.row_count)]
-    assert ("claude", "skill", "kit-canary", "kit") in rows
-    assert ("codex", "mcp", "gh", "kit") in rows
-    assert ("claude", "role", "kit-reader", "kit") in rows
+    assert ("skill", "kit-canary", "kit") in rows
+    assert ("mcp", "gh", "kit") in rows
+    assert ("role", "kit-reader", "kit") in rows
     assert app.focused is t                                   # its keys work as soon as it opens
 
 
 def test_context_tab(world, fake_repo):
-    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n  agents: [codex]\n")
+    (fake_repo / "mcp.yaml").write_text("gh:\n  url: https://example.com/mcp\n")
     (fake_repo / "roles").mkdir()
     (fake_repo / "roles" / "kit-reader.md").write_text("---\nname: kit-reader\ndescription: x\n---\nbody\n")
     context()
@@ -537,17 +512,15 @@ async def launch_contents(app, pilot, asked):
     await app.workers.wait_for_complete()
     await pilot.pause()
     assert contents_shown(app).startswith("Tools of claude with default (1)\n  Read")
-    await choose(app, pilot, "claude", "other")
+    await choose(app, pilot, "other")
     await app.workers.wait_for_complete()
     await pilot.pause()
     assert "Tools of claude with other" in contents_shown(app)
     n = len(asked)
     app.check_launch()
     assert len(asked) == n                                        # the same choice isn't asked again
-    app._show_contents(("claude", "default", app.fp), "late answer")
+    app._show_contents(("default", app.fp), "late answer")
     assert "late answer" not in contents_shown(app)               # an answer for an earlier choice is dropped
-    await choose(app, pilot, "codex", "other")                    # not ready: a checklist, codex isn't asked
-    assert "What codex needs" in contents_shown(app) and ("codex", "other") not in asked
 
 
 def test_launch_lists_what_the_session_would_have(world, no_real_contents):

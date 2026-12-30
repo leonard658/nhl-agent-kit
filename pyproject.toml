@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nak"
 version = "0.1.0"
-description = "Connects nhl-agent-kit to each coding agent"
+description = "Connects nhl-agent-kit to Claude Code"
 requires-python = ">=3.12"
 dependencies = ["pyyaml>=6"]      # runtime: PyYAML (tests.yaml, hooks.yaml, mcp.yaml, role frontmatter)
 
@@ -26,4 +26,4 @@ nak = ["skills/**/*"]             # skills nak ships (nak/skills/): nak-author, 
 [tool.pytest.ini_options]
 testpaths = ["nak"]
 addopts = "-m 'not live'"
-markers = ["live: runs the real agent CLIs (needs them installed and signed in); run with -m live"]
+markers = ["live: runs the real claude CLI (needs it installed and signed in); run with -m live"]

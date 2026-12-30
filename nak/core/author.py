@@ -282,44 +282,40 @@ def new_mcp(st: State, name: str, url: str | None = None, command: str | None = 
 
 # ---------------------------------------------------------------- nak author (agent sessions)
 
-# topic -> (bundled skill, its guide topic or None, what the agent is asked to do)
+# topic -> (bundled skill, what the agent is asked to do)
 TOPICS = {
-    "skill": ("nak-author", "skill", "write a new skill for the kit"),
-    "hook":  ("nak-author", "hook", "add a new hook to the kit"),
-    "mcp":   ("nak-author", "mcp", "add an MCP server to the kit"),
-    "find":  ("skill-scout", None, "find a skill from someone else's repo and bring it into the kit"),
-    "patch": ("skill-scout", None, "patch the downloaded skill"),
-    "fork":  ("skill-scout", None, "fork the downloaded skill into core/"),
+    "skill": ("nak-author", "write a new skill for the kit"),
+    "hook":  ("nak-author", "add a new hook to the kit"),
+    "mcp":   ("nak-author", "add an MCP server to the kit"),
+    "find":  ("skill-scout", "find a skill from someone else's repo and bring it into the kit"),
+    "patch": ("skill-scout", "patch the downloaded skill"),
+    "fork":  ("skill-scout", "fork the downloaded skill into core/"),
 }
 NEEDS_NAME = ("patch", "fork")
 
 
 def _plain(text: str) -> str:
     """One line with nothing a Windows .cmd shim (cmd.exe) would re-read: npm installs
-    the agents that way, so quotes, % and ^ in an argument can break it."""
+    Claude Code that way, so quotes, % and ^ in an argument can break it."""
     text = text.replace('"', "'").replace("%", " percent").replace("^", "")
     return " ".join(text.split())
 
 
-def author_prompt(topic: str, name: str | None, brief: str | None, skill_loaded: bool) -> str:
+def author_prompt(topic: str, name: str | None, brief: str | None) -> str:
     if topic not in TOPICS:
         raise CoreError("bad_topic", f"topic must be one of {', '.join(TOPICS)}")
     if topic in NEEDS_NAME and not name:
         raise CoreError("needs_name", f"nak author {topic} needs the downloaded skill's name")
     if name and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", name):
         raise CoreError("bad_name", f"'{name}' isn't a skill, hook or server name")
-    skill, guide_topic, task = TOPICS[topic]
+    skill, task = TOPICS[topic]
     if topic in NEEDS_NAME:
         task = f"{task} {name}"
     elif name:
         task = f"{task}, named {name}"
-    if skill_loaded:
-        head = f"Use the {skill} skill to {task}."
-    else:
-        cmd = f"nak guide {skill}" + (f" {guide_topic}" if guide_topic else "")
-        head = f"Run `{cmd}` and follow what it prints to {task}."
-    if skill == "nak-author" and skill_loaded:
-        head += f" Its {guide_topic} guide is references/{guide_topic}.md in the skill (or `nak guide nak-author {guide_topic}`)."
+    head = f"Use the {skill} skill to {task}."
+    if skill == "nak-author":
+        head += f" Its {topic} guide is references/{topic}.md in the skill (or `nak guide nak-author {topic}`)."
     more = f" What I want: {brief.strip()}" if brief and brief.strip() else " Ask me what it should do first."
     return _plain(head + more)
 

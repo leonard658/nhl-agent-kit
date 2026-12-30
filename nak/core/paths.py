@@ -1,7 +1,7 @@
 """Where home and the repo are. Every path nak touches goes through here.
 
 NAK_HOME replaces ~ everywhere, so tests and dry runs never touch the real
-~/.claude, ~/.codex or ~/.gemini. NAK_REPO points at a different repo checkout.
+~/.claude. NAK_REPO points at a different repo checkout.
 """
 import os
 from pathlib import Path

@@ -6,8 +6,17 @@ import time
 
 import pytest
 
+from nak.conftest import add_second_agent
 from nak.core import plan, state
 from nak.core.plan import PlanError, read_entry, tree_hash
+
+
+@pytest.fixture
+def fake_repo(fake_repo):
+    """Two agents here, so every test also covers more than one skills folder."""
+    add_second_agent(fake_repo)
+    return fake_repo
+
 
 AVAILABLE = ["copy"] + [k for k in plan.LINK_KINDS if plan._probe(k)]
 
@@ -57,17 +66,8 @@ def agent_side(home):
     return {k: v for k, v in snapshot(home).items() if not k.startswith(ours)}
 
 
-AGENTS = ("claude", "codex", "antigravity")
-NO_JUNCTIONS = {"antigravity"}          # targets.toml junctions = false
-
-
-def expected_kind(agent, mode):
-    return "copy" if mode == "junction" and agent in NO_JUNCTIONS else mode
-
-
 def skill_dirs(home):
-    return {"claude": home / ".claude" / "skills", "codex": home / ".agents" / "skills",
-            "antigravity": home / ".gemini" / "config" / "skills"}
+    return {"claude": home / ".claude" / "skills", "other": home / ".other" / "skills"}
 
 
 def add_skill(repo, rel, desc="Does a thing."):
@@ -134,13 +134,13 @@ def test_apply_then_plan_is_clean_then_undo_restores_the_home(fake_repo, fake_ho
     src = fake_repo.resolve() / "core" / "kit-canary"
     for agent, d in skill_dirs(fake_home.resolve()).items():
         e = read_entry(d / "kit-canary", fake_repo)
-        assert e.kind == expected_kind(agent, mode) and e.owned
+        assert e.kind == mode and e.owned
         assert plan._same(e.target, src)
         assert (d / "kit-canary" / "SKILL.md").read_text() == (src / "SKILL.md").read_text()
 
     again = build(mode)
     assert again.steps == []
-    assert len(again.unchanged) == 3
+    assert len(again.unchanged) == 2
 
     plan.undo()
     assert agent_side(fake_home) == before
@@ -157,10 +157,10 @@ def test_undo_is_a_stack(fake_repo, fake_home, mode):
     plan.apply(build(mode))                                   # 1: canary everywhere
     write_default(fake_repo)
     plan.apply(build(mode))                                   # 2: removed everywhere
-    codex = skill_dirs(fake_home)["codex"] / "kit-canary"
-    assert not os.path.lexists(codex)
+    other = skill_dirs(fake_home)["other"] / "kit-canary"
+    assert not os.path.lexists(other)
     plan.undo()                                               # undo 2
-    assert read_entry(codex, fake_repo).owned
+    assert read_entry(other, fake_repo).owned
     plan.undo()                                               # undo 1
     assert all(not os.path.lexists(d / "kit-canary") for d in skill_dirs(fake_home).values())
     with pytest.raises(PlanError):
@@ -180,7 +180,7 @@ def test_removing_a_link_never_touches_the_repo(fake_repo, fake_home, mode):
     plan.apply(build(mode))
     write_default(fake_repo)
     p = build(mode)
-    assert [s.action for s in p.steps] == ["remove"] * 3
+    assert [s.action for s in p.steps] == ["remove"] * 2
     plan.apply(p)
     plan.undo()
     plan.undo()
@@ -193,8 +193,7 @@ def test_agent_only_skill_lands_only_in_its_folder(fake_repo, fake_home, mode):
     plan.apply(build(mode))
     dirs = skill_dirs(fake_home)
     assert os.path.lexists(dirs["claude"] / "cc-only")
-    assert not os.path.lexists(dirs["codex"] / "cc-only")
-    assert not os.path.lexists(dirs["antigravity"] / "cc-only")
+    assert not os.path.lexists(dirs["other"] / "cc-only")
 
 
 # ---------------------------------------------------------------- never touching what isn't ours
@@ -205,7 +204,7 @@ def test_foreign_folder_is_a_conflict_and_left_alone(fake_repo, fake_home, mode)
     (theirs / "SKILL.md").write_text("their own skill")
     p = build(mode)
     assert [(s.action, s.path) for s in p.conflicts] == [("conflict", theirs)]
-    assert len(p.changes) == 2
+    assert len(p.changes) == 1
     rec = plan.apply(p)
     assert len(rec["skipped"]) == 1
     assert (theirs / "SKILL.md").read_text() == "their own skill"
@@ -238,9 +237,9 @@ def test_unrelated_entries_are_never_removed(fake_repo, fake_home, mode, tmp_pat
 def test_link_into_another_folder_is_a_conflict(fake_repo, fake_home, link_kind, tmp_path):
     other = tmp_path / "other-repo" / "kit-canary"
     other.mkdir(parents=True)
-    make_foreign_link(link_kind, other, skill_dirs(fake_home)["codex"] / "kit-canary")
+    make_foreign_link(link_kind, other, skill_dirs(fake_home)["other"] / "kit-canary")
     p = build(link_kind)
-    assert [s.agents for s in p.conflicts] == [("codex",)]
+    assert [s.agents for s in p.conflicts] == [("other",)]
     assert "outside this repo" in p.conflicts[0].reason
 
 
@@ -259,7 +258,7 @@ def test_copy_is_refreshed_when_the_skill_changes_and_undo_brings_back_the_old_c
     old = md.read_text()
     md.write_text(old + "\nedited\n")
     p = build("copy")
-    assert [(s.action, s.reason) for s in p.steps] == [("update", "the skill changed since it was copied")] * 3
+    assert [(s.action, s.reason) for s in p.steps] == [("update", "the skill changed since it was copied")] * 2
     plan.apply(p)
     installed = skill_dirs(fake_home)["claude"] / "kit-canary" / "SKILL.md"
     assert installed.read_text().endswith("edited\n")
@@ -271,7 +270,7 @@ def test_copy_is_refreshed_when_the_skill_changes_and_undo_brings_back_the_old_c
 def test_switching_from_copy_to_link(fake_repo, fake_home, link_kind):
     plan.apply(build("copy"))
     p = build(link_kind)
-    assert [s.action for s in p.steps] == ["update"] * sum(expected_kind(a, link_kind) != "copy" for a in AGENTS)
+    assert [s.action for s in p.steps] == ["update"] * 2
     plan.apply(p)
     assert read_entry(skill_dirs(fake_home)["claude"] / "kit-canary", fake_repo).kind == link_kind
     plan.undo()
@@ -282,7 +281,7 @@ def test_link_to_an_old_location_is_updated(fake_repo, fake_home, link_kind):
     plan.apply(build(link_kind))
     shutil.move(fake_repo / "core" / "kit-canary", fake_repo / "vendor" / "someone" / "kit-canary")
     p = build(link_kind)
-    assert [s.action for s in p.steps] == ["update"] * 3
+    assert [s.action for s in p.steps] == ["update"] * 2
     plan.apply(p)
     e = read_entry(skill_dirs(fake_home)["claude"] / "kit-canary", fake_repo)
     assert plan._same(e.target, fake_repo / "vendor" / "someone" / "kit-canary")
@@ -295,56 +294,26 @@ def test_dangling_owned_link_is_removed(fake_repo, fake_home, link_kind):
     shutil.rmtree(fake_repo / "core" / "gone")
     (fake_repo / "profiles" / "default.txt").write_text("kit-canary\n")
     p = build(link_kind)
-    assert [(s.action, s.name) for s in p.steps] == [("remove", "gone")] * 3
+    assert [(s.action, s.name) for s in p.steps] == [("remove", "gone")] * 2
     plan.apply(p)
     assert not os.path.lexists(skill_dirs(fake_home)["claude"] / "gone")
 
 
-# ---------------------------------------------------------------- per-agent junction opt-out
-
-@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
-def test_agent_that_skips_junctions_gets_a_copy(fake_repo, fake_home):
-    p = build("junction")
-    kinds = {s.agents: s.kind for s in p.steps}
-    assert kinds == {("claude",): "junction", ("codex",): "junction", ("antigravity",): "copy"}
-    assert all(s.source in p.hashes for s in p.steps if s.kind == "copy")
-    plan.apply(p)
-    assert build("junction").steps == []                      # stable: no flip-flopping
-
-
-@pytest.mark.parametrize("mode_", ["copy", "symlink"])
-def test_junction_opt_out_only_affects_junction_mode(fake_repo, fake_home, mode_):
-    st = load()
-    assert plan.folder_mode(st, ("antigravity",), mode_) == mode_
-    assert plan.folder_mode(st, ("claude", "antigravity"), "junction") == "copy"   # shared folder: strictest wins
-    assert plan.folder_mode(st, ("claude",), "junction") == "junction"
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
-def test_junctions_default_to_allowed(fake_repo, fake_home):
-    t = (fake_repo / "targets.toml").read_text()
-    (fake_repo / "targets.toml").write_text(t.replace("junctions    = false", "junctions    = true"))
-    assert {s.kind for s in build("junction").steps} == {"junction"}
-    kept = [l for l in t.splitlines() if not l.startswith("junctions")]
-    (fake_repo / "targets.toml").write_text(chr(10).join(kept))
-    assert {s.kind for s in build("junction").steps} == {"junction"}
-
-
 # ---------------------------------------------------------------- shared folders
 
-@pytest.mark.parametrize("only", ["codex", "antigravity"])
+@pytest.mark.parametrize("only", ["claude", "other"])
 def test_agents_sharing_a_folder_get_one_entry(fake_repo, fake_home, mode, only):
     from nak.core import lock
     from nak.core.test_lock import add_vendor, entry
     t = (fake_repo / "targets.toml").read_text()
-    t = t.replace('skills       = "~/.gemini/config/skills"', 'skills       = "~/.agents/skills"')
+    t = t.replace("~/.other/skills", "~/.claude/skills")
     (fake_repo / "targets.toml").write_text(t)
     add_vendor(fake_repo, "acme", "scoped")
     lock.write(fake_repo, {"scoped": entry("scoped", agents=[only])})     # only one of the two wants it
     write_default(fake_repo, "scoped")
     p = build(mode)
-    shared = [s for s in p.steps if s.folder == skill_dirs(fake_home.resolve())["codex"]]
-    assert [(s.action, s.agents) for s in shared] == [("create", ("codex", "antigravity"))]
+    shared = [s for s in p.steps if s.folder == skill_dirs(fake_home.resolve())["claude"]]
+    assert [(s.action, s.agents) for s in shared] == [("create", ("claude", "other"))]
 
 
 # ---------------------------------------------------------------- dropped agents (--prune)
@@ -360,22 +329,22 @@ def drop_agent(repo, agent):
 
 def test_dropped_agent_leaves_orphans_until_prune(fake_repo, fake_home, mode):
     plan.apply(build(mode))
-    gemini = skill_dirs(fake_home)["antigravity"]
-    (gemini / "their-own").mkdir()
-    drop_agent(fake_repo, "antigravity")
+    dropped = skill_dirs(fake_home)["other"]
+    (dropped / "their-own").mkdir()
+    drop_agent(fake_repo, "other")
 
     p = build(mode)
     assert p.steps == []
-    assert [(f, n) for f, n in p.orphans] == [(gemini, ["kit-canary"])]
+    assert [(f, n) for f, n in p.orphans] == [(dropped, ["kit-canary"])]
 
     p = plan.build(load(), mode, prune=True)
-    assert [(s.action, s.path, s.agents) for s in p.steps] == [("remove", gemini / "kit-canary", ())]
+    assert [(s.action, s.path, s.agents) for s in p.steps] == [("remove", dropped / "kit-canary", ())]
     assert p.orphans == []
     plan.apply(p)
-    assert not os.path.lexists(gemini / "kit-canary")
-    assert (gemini / "their-own").is_dir()                     # never touched
+    assert not os.path.lexists(dropped / "kit-canary")
+    assert (dropped / "their-own").is_dir()                     # never touched
     plan.undo()
-    assert read_entry(gemini / "kit-canary", fake_repo).owned
+    assert read_entry(dropped / "kit-canary", fake_repo).owned
 
 
 def test_folders_are_remembered_only_on_apply(fake_repo, fake_home):
@@ -398,7 +367,7 @@ def test_apply_refuses_when_state_has_errors(fake_repo, fake_home):
 
 def test_apply_refuses_a_stale_plan(fake_repo, fake_home):
     p = build()
-    (skill_dirs(fake_home)["codex"] / "kit-canary").mkdir(parents=True)
+    (skill_dirs(fake_home)["other"] / "kit-canary").mkdir(parents=True)
     before = agent_side(fake_home)
     with pytest.raises(PlanError) as e:
         plan.apply(p)
@@ -461,7 +430,7 @@ def test_journal_on_disk_is_current_before_each_write(fake_repo, fake_home, monk
 
     monkeypatch.setattr(plan, "_create", spy)
     plan.apply(build())
-    assert seen == [0, 1, 2]
+    assert seen == [0, 1]
 
 
 def test_apply_prunes_old_records(fake_repo, fake_home):

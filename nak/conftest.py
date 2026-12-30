@@ -1,7 +1,7 @@
 """Shared test setup for nak.
 
 Every test gets a fake home (NAK_HOME, HOME and USERPROFILE all point into
-tmp_path), so nothing can write to the real ~/.claude, ~/.codex or ~/.gemini.
+tmp_path), so nothing can write to the real ~/.claude.
 As a second guard, the session fingerprints every real agent path named in
 targets.toml before the run and fails the run if any of them changed.
 """
@@ -16,10 +16,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 REAL_HOME = Path.home()
 REAL_ENV = dict(os.environ)          # captured before any test changes it; live tests use it
-GUARDED_KEYS = ("skills", "agents", "settings", "hooks", "mcp", "instructions")
-# Real paths an agent's own CLI writes that no targets.toml key names: `agy plugin install`
-# ignores NAK_HOME (nak never runs it with NAK_HOME set; this catches it if that ever breaks).
-GUARD_EXTRA = (".gemini/config/plugins", ".gemini/config/import_manifest.json")
+GUARDED_KEYS = ("skills", "agents", "settings", "hooks", "instructions")
 # Subfolders the agents rewrite on their own during live runs, which nak never touches.
 # ~/.claude/skills/synced: Claude Code's sync of skills from the claude.ai account.
 GUARD_IGNORE = {REAL_HOME / ".claude" / "skills" / "synced"}
@@ -29,11 +26,7 @@ def _real_agent_paths() -> list[Path]:
     targets = tomllib.loads((REPO / "targets.toml").read_text(encoding="utf-8"))
     paths = set()
     for t in targets.values():
-        for key in GUARDED_KEYS:
-            v = t.get(key, "")
-            if v.startswith("~/"):
-                paths.add(REAL_HOME / v[2:])
-    paths.update(REAL_HOME / p for p in GUARD_EXTRA)
+        paths.update(REAL_HOME / t[key][2:] for key in GUARDED_KEYS)
     return sorted(paths)
 
 
@@ -111,6 +104,24 @@ def fake_repo(tmp_path, monkeypatch) -> Path:
     (repo / "profiles" / "default.txt").write_text("kit-canary\n")
     monkeypatch.setenv("NAK_REPO", str(repo))
     return repo
+
+
+def add_second_agent(repo: Path):
+    """Add an agent "other" to a fake repo: Claude Code's targets.toml section with its paths
+    under ~/.other and the prefix ot-. An agent of a shape nak knows is data only."""
+    f = repo / "targets.toml"
+    text = f.read_text(encoding="utf-8")
+    section = text[text.index("\n[claude]\n"):]
+    for old, new in (("[claude]", "[other]"), ("~/.claude/", "~/.other/"), ('"cc-"', '"ot-"'),
+                     ('"Claude Code"', '"Other"'), ('= "claude"', '= "other-cli"')):
+        section = section.replace(old, new)
+    f.write_text(text + section, encoding="utf-8")
+
+
+@pytest.fixture
+def two_agents(fake_repo) -> Path:
+    add_second_agent(fake_repo)
+    return fake_repo
 
 
 @pytest.fixture

@@ -2,30 +2,21 @@
 
 The session gets the profile's active set without touching the agent's skills folder:
 compared with what nak has linked there now, extra skills are added and missing ones
-hidden, each by a mechanism the agent supports for one session. targets.toml names
-the mechanism per agent (session_add / session_remove); an agent without one refuses
-rather than falling back to switching the global set.
+hidden, so any profile works without applying it. targets.toml names how an agent does
+each (session_add, session_remove, session_tools, session_mcp); for Claude Code:
 
-  session_add    "add-dir"          link the skills into <dir>/.claude/skills and pass
-                                    --add-dir <dir> (Claude Code)
-  session_remove "skill-overrides"  --settings <dir>/settings.json with {"skillOverrides": {"<name>": "off"}} (Claude Code)
-                 "skills-config"    -c 'skills.config=[{name="<name>",enabled=false}]' (Codex)
-
-A .toml profile's `tools` list (neutral names) limits the session's tools:
-
-  session_tools  "tools-flag"       --tools <the agent's names, comma-separated>, plus the
-                                    tools that keep skills usable (session_tools_always)
-                                    (Claude Code)
-                 missing            the agent can't; nak run refuses a profile with tools
+  added skills    linked into <dir>/.claude/skills, passed with --add-dir <dir>
+  hidden skills   --settings <dir>/settings.json with {"skillOverrides": {"<name>": "off"}}
+  tools           a .toml profile's `tools` list (neutral names): --tools <the agent's names>,
+                  plus the tools that keep skills usable (session_tools_always)
+  mcp             a .toml profile's `mcp` list: --mcp-config <dir>/mcp.json
 
 Session folders (<dir>) are run/<agent>/<hash of exactly what they hold>, so different
 skill sets never share one and sessions can run side by side. prepare() changes only
 what differs, so starting a session never disturbs one already using the folder.
 prune() removes folders not started for KEEP_DAYS.
 
-Checked live 2026-12-14: Claude Code 2.1.316 (both), Codex 0.153.4 (remove; adding
-would need a second CODEX_HOME, i.e. a copy of the sign-in). Antigravity 1.5.30 has
-no documented setting for skills, so it has neither.
+Checked live 2026-12-14 with Claude Code 2.1.316.
 """
 from __future__ import annotations
 
@@ -42,8 +33,6 @@ from nak.core.errors import CoreError
 from nak.core.state import Agent, State
 
 MANIFEST = "skills.json"
-ADD_KINDS = ("add-dir",)
-REMOVE_KINDS = ("skill-overrides", "skills-config")
 
 
 @dataclass
@@ -58,7 +47,7 @@ class Session:
     session_dir: Path | None = None     # holds the added skills' links (add-dir)
     sources: dict = field(default_factory=dict)     # added skill name -> its folder in the repo
     settings: dict | None = None        # written to <session_dir>/settings.json (skill-overrides)
-    mcp: dict | None = None             # written to <session_dir>/mcp.json (session_mcp = "mcp-config")
+    mcp: dict | None = None             # written to <session_dir>/mcp.json (mcp-config)
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -81,10 +70,9 @@ def _present(agent: Agent, repo: Path) -> tuple[set[str], set[str]]:
     return owned, other
 
 
-def build(now: State, target: State, agent_id: str, as_if_applied: bool = False) -> Session:
+def build(now: State, target: State, agent_id: str) -> Session:
     """now: the machine's current state (what's linked); target: loaded with the session's
-    profile. as_if_applied: pretend the profile's skills are what's linked, so only what
-    applying can't fix is refused."""
+    profile."""
     if agent_id not in now.agents:
         raise CoreError("unknown_agent", f"no agent '{agent_id}' in targets.toml ({', '.join(now.agents)})")
     if target.errors:
@@ -92,55 +80,34 @@ def build(now: State, target: State, agent_id: str, as_if_applied: bool = False)
                                           + "; ".join(e.message for e in target.errors))
     agent = now.agents[agent_id]
     want = {s.name: s for s in target.active[agent_id]}
-    owned, other = (set(want), set()) if as_if_applied else _present(agent, now.repo)
+    owned, other = _present(agent, now.repo)
     s = Session(agent_id, target.profile, add=sorted(set(want) - owned - other),
                 remove=sorted(owned - set(want)), keep=sorted(owned & set(want)), flags=[])
     clash = sorted(set(want) & other)
     if clash:
         s.warnings.append(f"not added, something else with the same name is in {agent.skills}: {', '.join(clash)}")
 
-    add_kind, remove_kind = agent.config.get("session_add"), agent.config.get("session_remove")
-    fix = ("This is the machine's profile, so nak plan / nak apply links them for every session"
-           if target.profile == now.profile else f"Switch for every session with nak profile {target.profile}")
-    if s.add and add_kind not in ADD_KINDS:
-        raise CoreError("session_unsupported",
-                        f"{agent.name} can't add skills for one session (profile '{target.profile}' adds "
-                        f"{', '.join(s.add)}). {fix}, or reach them through help.")
-    if s.remove and remove_kind not in REMOVE_KINDS:
-        raise CoreError("session_unsupported",
-                        f"{agent.name} can't hide skills for one session (profile '{target.profile}' drops "
-                        f"{', '.join(s.remove)}). {fix}.")
-
     servers = (target.session or {}).get("mcp") or []
     folder = run_dir() / agent_id / folder_key({n: want[n].path for n in s.add}, s.remove, servers)
-    if s.add:                                               # add-dir
+    if s.add:
         s.session_dir = folder
         s.sources = {n: want[n].path for n in s.add}
         s.flags += ["--add-dir", str(folder)]
-    if s.remove and remove_kind == "skill-overrides":
+    if s.remove:
         # a file, not inline JSON: npm installs agents as .cmd shims, and cmd.exe re-parses arguments
         s.session_dir = folder
         s.settings = {"skillOverrides": {n: "off" for n in s.remove}}
         s.flags += ["--settings", str(folder / "settings.json")]
-    elif s.remove and remove_kind == "skills-config":
-        rules = ",".join(f"{{name={json.dumps(n)},enabled=false}}" for n in s.remove)
-        s.flags += ["-c", f"skills.config=[{rules}]"]
     if servers:
         from nak.core import mcp as mcpmod
-        mflags, mfile = mcpmod.session_flags(now, agent_id, servers, folder)
-        if mfile is not None:
-            s.session_dir = folder
-            s.mcp = mfile
-        s.flags += mflags
+        s.session_dir = folder
+        s.mcp = mcpmod.session_config(now, servers)
+        s.flags += ["--mcp-config", str(folder / "mcp.json")]
     tools = (target.session or {}).get("tools")
     if tools is not None:
-        if agent.config.get("session_tools") != "tools-flag":
-            raise CoreError("session_unsupported",
-                            f"{agent.name} can't limit a session's tools (profile '{target.profile}' lists tools: "
-                            f"{', '.join(tools)}). Use a profile without tools for {agent.name}.")
         names = []
         for t in tools:
-            v = (agent.config.get("tools") or {}).get(t)
+            v = agent.config["tools"].get(t)
             for x in ([v] if isinstance(v, str) else (v or [])):
                 if x not in names:
                     names.append(x)
@@ -189,7 +156,7 @@ def _ours(e) -> bool:
     return e.target is not None and planmod._inside(e.target, bundled.bundled_dir())
 
 
-def prepare(s: Session, agent: Agent, repo: Path) -> None:
+def prepare(s: Session, repo: Path) -> None:
     """Bring the session folder to what it should hold, changing only what differs:
     settings.json (skillOverrides) or none, .claude/skills with exactly the added skills,
     and skills.json naming them. A session already using the folder sees no change unless
@@ -212,8 +179,6 @@ def prepare(s: Session, agent: Agent, repo: Path) -> None:
         folder = s.session_dir / ".claude" / "skills"
         folder.mkdir(parents=True, exist_ok=True)
         mode = planmod.resolve_mode("auto")
-        if mode == "junction" and agent.config.get("junctions", True) is False:
-            mode = "copy"
         for c in folder.iterdir():
             if c.name in s.sources and _correct(c, s.sources[c.name], repo):
                 continue                                        # already right: leave it alone

@@ -12,7 +12,7 @@ from nak.core.test_state import add_skill, codes, names, write_profile
 
 
 @pytest.fixture
-def cats(fake_repo):
+def cats(two_agents, fake_repo):
     """kit-x in kit-cat/, kit-y in kit-cat/kit-sub/, cc-kit-z in agents/claude/kit-cat/."""
     add_skill(fake_repo, "core/kit-cat/kit-x")
     add_skill(fake_repo, "core/kit-cat/kit-sub/kit-y")
@@ -21,7 +21,7 @@ def cats(fake_repo):
 
 
 def linked(home, agent, name):
-    folder = {"claude": ".claude/skills", "codex": ".agents/skills", "antigravity": ".gemini/config/skills"}[agent]
+    folder = {"claude": ".claude/skills", "other": ".other/skills"}[agent]
     return os.path.lexists(home / folder / name)
 
 
@@ -66,7 +66,7 @@ def test_deprecated_skill_in_a_category_is_found(fake_repo):
 def test_nested_skill_links_flat_by_name(cats, fake_home):
     write_profile(cats, "default", "kit-canary", "kit-y")
     ops.apply(ops.make_plan()[1])
-    assert linked(fake_home, "claude", "kit-y") and linked(fake_home, "codex", "kit-y")
+    assert linked(fake_home, "claude", "kit-y") and linked(fake_home, "other", "kit-y")
 
 
 # ---------------------------------------------------------------- group references
@@ -75,15 +75,15 @@ def test_profile_group_line_turns_on_the_group_and_below(cats):
     write_profile(cats, "default", "kit-canary", "kit-cat/")
     st = statemod.load()
     assert names(st.active["claude"]) == ["cc-kit-z", "kit-canary", "kit-x", "kit-y"]
-    assert names(st.active["codex"]) == ["kit-canary", "kit-x", "kit-y"]     # cc-kit-z is Claude's
+    assert names(st.active["other"]) == ["kit-canary", "kit-x", "kit-y"]     # cc-kit-z is Claude's
     write_profile(cats, "default", "kit-cat/kit-sub/")
-    assert names(statemod.load().active["codex"]) == ["kit-y"]
+    assert names(statemod.load().active["other"]) == ["kit-y"]
 
 
 def test_group_line_picks_up_skills_added_later(cats):
     write_profile(cats, "default", "kit-cat/")
     add_skill(cats, "core/kit-cat/kit-new")
-    assert "kit-new" in names(statemod.load().active["codex"])
+    assert "kit-new" in names(statemod.load().active["other"])
 
 
 def test_unknown_group_is_an_error(cats):
@@ -96,7 +96,7 @@ def test_group_with_only_deprecated_skills_is_fine(fake_repo):
     add_skill(fake_repo, "deprecated/core/kit-cat/kit-old")
     write_profile(fake_repo, "default", "kit-cat/")
     st = statemod.load()
-    assert not st.errors and names(st.active["codex"]) == []
+    assert not st.errors and names(st.active["claude"]) == []
 
 
 # ---------------------------------------------------------------- list and show

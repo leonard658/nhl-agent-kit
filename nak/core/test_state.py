@@ -8,7 +8,7 @@ from nak.core import state
 from nak.core.state import StateError, parse_frontmatter
 from nak.conftest import REAL_HOME, REPO
 
-AGENT_IDS = {"claude", "codex", "antigravity"}
+AGENT_IDS = {"claude"}
 
 
 def add_skill(repo: Path, rel: str, name: str | None = None, desc: str = "Does a thing.") -> Path:
@@ -37,10 +37,7 @@ def test_agents_come_from_targets_toml_under_the_fake_home(fake_repo, fake_home)
     assert set(st.agents) == AGENT_IDS
     home = fake_home.resolve()
     assert st.agents["claude"].skills == home / ".claude" / "skills"
-    assert st.agents["codex"].skills == home / ".agents" / "skills"
-    assert st.agents["antigravity"].skills == home / ".gemini" / "config" / "skills"
     assert st.agents["claude"].cli == "claude"
-    assert "mcp" not in st.agents["claude"].paths          # mcp = "cli" is not a path
     for a in st.agents.values():
         for p in a.paths.values():
             assert p.is_relative_to(home)
@@ -59,7 +56,7 @@ def test_nak_home_wins_over_the_os_home(fake_repo, tmp_path, monkeypatch):
     st = state.load()
     assert st.home == other.resolve()
     assert st.agents["claude"].skills == other.resolve() / ".claude" / "skills"
-    assert names(st.active["codex"]) == []                 # read from NAK_HOME's config
+    assert names(st.active["claude"]) == []                 # read from NAK_HOME's config
 
 
 def test_missing_targets_toml_is_a_state_error(fake_repo):
@@ -69,20 +66,33 @@ def test_missing_targets_toml_is_a_state_error(fake_repo):
     assert e.value.code == "no_targets"
 
 
-@pytest.mark.parametrize("toml, fragment", [
-    ("[a]\nname='A'\ncli='a'\n", "missing skills"),
-    ("[a]\nname='A'\nskills='~/a'\n", "missing cli"),
-    ("[a]\nname='A'\ncli='a'\nskills='/abs/a'\n", "must start with ~/"),
-    ("[a\n", "bad"),
-    ("x = 1\n", "must be a [section]"),
-    ("", "no agents"),
+@pytest.mark.parametrize("old, new, fragment", [
+    ('skills       = "~/.claude/skills"\n', "", "missing skills"),
+    ('cli          = "claude"\n', "", "missing cli"),
+    ('auth         =', "auth_typo    =", "missing auth"),
+    ('session_add      = "add-dir"', "", "missing session_add"),
+    ('"~/.claude/skills"', '"/abs/a"', "must start with ~/"),
+    ('session_add      = "add-dir"', 'session_add = "telepathy"', "session_add must be one of add-dir"),
+    ('"@{path}"', '"copy"', "import must be a line with {path}"),
+    ("[claude]\n", "[claude\n", ""),
+    ("[claude]\n", "x = 1\n[claude]\n", "must be a [section]"),
+    (None, "", "no agents"),
 ])
-def test_broken_targets_toml_is_a_state_error(fake_repo, toml, fragment):
-    (fake_repo / "targets.toml").write_text(toml)
+def test_broken_targets_toml_is_a_state_error(fake_repo, old, new, fragment):
+    f = fake_repo / "targets.toml"
+    text = f.read_text(encoding="utf-8")
+    assert old is None or old in text
+    f.write_text(new if old is None else text.replace(old, new), encoding="utf-8")
     with pytest.raises(StateError) as e:
         state.load()
-    assert e.value.code == "bad_targets"
-    assert fragment == "bad" or fragment in e.value.message
+    assert e.value.code == "bad_targets" and fragment in e.value.message
+
+
+def test_a_second_agent_is_only_a_targets_section(two_agents, fake_home):
+    st = state.load()
+    assert set(st.agents) == {"claude", "other"} and st.problems == []
+    assert st.agents["other"].skills == fake_home.resolve() / ".other" / "skills"
+    assert names(st.active["other"]) == ["kit-canary"]
 
 
 # ---------------------------------------------------------------- finding skills
@@ -101,12 +111,12 @@ def test_finds_every_source(fake_repo):
     add_skill(fake_repo, "vendor/someone/their-skill")
     add_skill(fake_repo, "deprecated/core/old-skill")
     add_skill(fake_repo, "deprecated/vendor/someone/old-vendor")
-    add_skill(fake_repo, "deprecated/agents/codex/cx-old")
+    add_skill(fake_repo, "deprecated/agents/claude/cc-old")
     st = state.load()
     assert set(st.skills) == {"kit-canary", "cc-only", "their-skill"}
     assert st.skills["cc-only"].agent == "claude"
     assert st.skills["their-skill"].source == "vendor" and st.skills["their-skill"].owner == "someone"
-    assert set(st.deprecated) == {"old-skill", "old-vendor", "cx-old"}
+    assert set(st.deprecated) == {"old-skill", "old-vendor", "cc-old"}
     assert all(s.deprecated for s in st.deprecated.values())
     assert st.errors == []
 
@@ -162,10 +172,10 @@ def test_broken_skill_md_is_an_error(fake_repo, text):
 
 
 def test_agent_folder_not_in_targets_is_a_warning(fake_repo):
-    add_skill(fake_repo, "agents/gemini/gm-x")
+    add_skill(fake_repo, "agents/nope/np-x")
     st = state.load()
     assert "unknown_agent_folder" in codes(st, "warning")
-    assert all("gm-x" not in names(v) for v in st.active.values())
+    assert all("np-x" not in names(v) for v in st.active.values())
 
 
 # ---------------------------------------------------------------- frontmatter
@@ -206,13 +216,12 @@ def test_default_profile_activates_the_canary_for_every_agent(fake_repo):
     assert {a: names(v) for a, v in st.active.items()} == {a: ["kit-canary"] for a in AGENT_IDS}
 
 
-def test_agent_only_skill_goes_only_to_its_agent(fake_repo):
-    add_skill(fake_repo, "agents/claude/cc-only")
-    write_profile(fake_repo, "default", "kit-canary", "cc-only")
+def test_agent_only_skill_goes_only_to_its_agent(two_agents):
+    add_skill(two_agents, "agents/claude/cc-only")
+    write_profile(two_agents, "default", "kit-canary", "cc-only")
     st = state.load()
     assert names(st.active["claude"]) == ["cc-only", "kit-canary"]
-    assert names(st.active["codex"]) == ["kit-canary"]
-    assert names(st.active["antigravity"]) == ["kit-canary"]
+    assert names(st.active["other"]) == ["kit-canary"]
     assert st.problems == []
 
 
@@ -227,7 +236,7 @@ def test_profile_comments_and_blank_lines(fake_repo):
     add_skill(fake_repo, "core/other")
     write_profile(fake_repo, "default", "# header", "", "kit-canary   # trailing comment", "  other  ")
     st = state.load()
-    assert names(st.active["codex"]) == ["kit-canary", "other"]
+    assert names(st.active["claude"]) == ["kit-canary", "other"]
     assert st.problems == []
 
 

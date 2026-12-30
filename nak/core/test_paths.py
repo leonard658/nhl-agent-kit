@@ -19,7 +19,7 @@ def test_nak_home_wins_over_the_os_home(tmp_path, monkeypatch):
     monkeypatch.setenv("NAK_HOME", str(other))
     assert Path.home() != other.resolve()
     assert paths.home() == other.resolve()
-    assert paths.expand("~/.gemini/GEMINI.md") == other.resolve() / ".gemini" / "GEMINI.md"
+    assert paths.expand("~/.claude/CLAUDE.md") == other.resolve() / ".claude" / "CLAUDE.md"
 
 
 def test_expand_leaves_other_paths_alone():

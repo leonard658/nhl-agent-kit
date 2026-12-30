@@ -82,7 +82,7 @@ def test_toml_profile(world):
     ops.set_in_profile("lib-skill", True, "lean")
     assert f.read_text() == 'skills = ["kit-canary", "lib-skill"]   # keep\ntools = ["read"]\n'
     ops.set_in_profile("kit-canary", False, "lean")
-    assert [s.name for s in statemod.load(profile="lean").active["codex"]] == ["lib-skill"]
+    assert [s.name for s in statemod.load(profile="lean").active["claude"]] == ["lib-skill"]
 
 
 def test_a_skill_from_a_group_line(world):
@@ -106,11 +106,11 @@ def test_refusals(world, name, on, profile, code):
     assert e.value.code == code and default(world).read_bytes() == before
 
 
-def test_a_skill_scoped_to_one_agent_reaches_only_it(fake_repo):
+def test_a_skill_scoped_to_one_agent_reaches_only_it(two_agents, fake_repo):
     add_vendor(fake_repo, "acme", "scoped")
     lock.write(fake_repo, {"scoped": entry("scoped", agents=["claude"])})
     ops.set_in_profile("scoped", True)
-    assert "scoped" in active("claude") and "scoped" not in active("codex")
+    assert "scoped" in active("claude") and "scoped" not in active("other")
 
 
 # ---------------------------------------------------------------- apply_shown

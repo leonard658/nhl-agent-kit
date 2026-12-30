@@ -65,50 +65,26 @@ def test_claude_narrow_only_hides(world, fake_home):
     assert d["flags"] == ["--settings", str(folder / "settings.json")]
 
 
-def test_codex_narrow_hides_with_config_flag(world):
-    d = ops.run("codex", "narrow", dry_run=True)
-    assert d["flags"] == ["-c", 'skills.config=[{name="kit-canary",enabled=false}]']
-    assert d["session_dir"] is None
-
-
-def test_codex_hides_several(world, fake_repo):
-    add_profile(fake_repo, "none")
-    d = ops.run("codex", "none", dry_run=True)
-    assert d["flags"] == ["-c", 'skills.config=[{name="help",enabled=false},{name="kit-canary",enabled=false}]']
-
-
-@pytest.mark.parametrize("agent,profile,word", [("codex", "swap", "add"), ("antigravity", "swap", "add"),
-                                                ("antigravity", "narrow", "hide")])
-def test_unsupported_sessions_refuse(world, fake_home, agent, profile, word):
-    with pytest.raises(CoreError) as e:
-        ops.run(agent, profile, dry_run=True)
-    assert e.value.code == "session_unsupported"
-    assert f"can't {word} skills for one session" in e.value.message
-    assert f"nak profile {profile}" in e.value.message           # points at the global switch
-    assert not runs(fake_home).exists()
-
-
-def test_unsupported_for_the_current_profile_says_apply(fake_repo, fake_home):
+def test_any_profile_works_before_anything_is_applied(fake_repo, fake_home):
     add_skill(fake_repo, "core/help")
-    add_profile(fake_repo, "default", "help", "kit-canary")       # nothing applied yet
-    with pytest.raises(CoreError) as e:
-        ops.run("codex", dry_run=True)
-    assert "nak plan / nak apply" in e.value.message
+    add_profile(fake_repo, "default", "help", "kit-canary")
+    d = ops.run("claude", dry_run=True)
+    assert (d["add"], d["remove"]) == (["help", "kit-canary"], []) and d["flags"][0] == "--add-dir"
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex", "antigravity"])
-def test_same_set_needs_no_flags(world, agent):
+def test_same_set_needs_no_flags(world):
     for profile in (None, "same"):
-        d = ops.run(agent, profile, dry_run=True)
+        d = ops.run("claude", profile, dry_run=True)
         assert (d["add"], d["remove"], d["flags"]) == ([], [], [])
         assert d["keep"] == ["help", "kit-canary"]
 
 
-def test_agent_only_skill_is_added_only_for_its_agent(world, fake_repo):
+def test_agent_only_skill_is_added_only_for_its_agent(two_agents, fake_repo):
     add_skill(fake_repo, "agents/claude/cc-only")
-    add_profile(fake_repo, "cc", "help", "kit-canary", "cc-only")
+    add_profile(fake_repo, "cc", "kit-canary", "cc-only")
+    ops.apply(ops.make_plan()[1])
     assert ops.run("claude", "cc", dry_run=True)["add"] == ["cc-only"]
-    assert ops.run("codex", "cc", dry_run=True)["add"] == []
+    assert ops.run("other", "cc", dry_run=True)["add"] == []
 
 
 def test_something_else_with_the_same_name_is_not_added(fake_repo, fake_home):
@@ -174,11 +150,10 @@ def test_run_writes_session_folder_then_starts_agent(world, fake_home, launched)
 
 def test_agent_folders_are_never_touched(world, fake_home, launched):
     def snap():
-        return sorted(str(p) for f in (".claude/skills", ".agents/skills", ".gemini/config/skills")
-                      for p in (fake_home / f).rglob("*"))
+        return sorted(str(p) for p in (fake_home / ".claude").rglob("*"))
     before = snap()
     ops.run("claude", "swap")
-    ops.run("codex", "narrow")
+    ops.run("claude", "narrow")
     assert snap() == before
 
 
@@ -319,18 +294,14 @@ def test_missing_cli_is_an_error_before_writing(world, fake_home, monkeypatch, l
     assert not runs(fake_home).exists()
 
 
-def test_antigravity_with_its_own_set_just_starts(world, launched):
-    d = ops.run("antigravity", None, ["-p", "hi"])
-    assert launched == [["/bin/agy", "-p", "hi"]] and d["exit_code"] == 7
-
-
 # ---------------------------------------------------------------- CLI
 
 def test_cli_dry_run_text_and_passthrough(nak, world, fake_home):
-    code, out, err = nak("run", "codex", "--profile", "narrow", "--dry-run", "--", "exec", "--json", "hi there")
+    code, out, err = nak("run", "claude", "--profile", "narrow", "--dry-run", "--", "-p", "hi there")
     assert code == 0
-    assert out.splitlines() == ["codex with profile narrow: -kit-canary",
-                                "codex -c 'skills.config=[{name=\"kit-canary\",enabled=false}]' exec --json 'hi there'"]
+    head, command = out.splitlines()
+    assert head == "claude with profile narrow: -kit-canary"
+    assert command.startswith("claude --settings ") and command.endswith(" -p 'hi there'")
 
 
 @pytest.mark.parametrize("after,agent_gets", [(["-p", "x"], ["-p", "x"]), (["--", "x"], ["--", "x"]),
@@ -355,8 +326,8 @@ def test_cli_passes_on_the_agents_exit_code(nak, world, launched):
 
 
 def test_cli_refusal_exits_1(nak, world, launched):
-    code, out, err = nak("run", "codex", "--profile", "swap")
-    assert code == 1 and "can't add skills" in err and launched == []
+    code, out, err = nak("run", "claude", "--profile", "nope")
+    assert code == 1 and "no profile 'nope'" in err and launched == []
 
 
 # ---------------------------------------------------------------- tool limits (.toml profiles)
@@ -368,15 +339,6 @@ def test_profile_tools_become_claude_tools_flag(fake_repo, nak):
     d = _json.loads(out)["data"]
     assert code == 0 and d["tools"] == ["Read", "Grep", "WebFetch", "WebSearch", "Skill"]
     assert d["command"][-2:] == ["--tools", "Read,Grep,WebFetch,WebSearch,Skill"]
-
-
-def test_profile_tools_refused_where_unsupported(fake_repo, nak):
-    import json as _json
-    (fake_repo / "profiles" / "lean.toml").write_text('skills = []\ntools = ["read"]\n')     # nothing to add or hide
-    for agent in ("codex", "antigravity"):
-        code, out, _ = nak("run", agent, "--profile", "lean", "--dry-run", "--json")
-        err = _json.loads(out)["error"]
-        assert code == 1 and err["code"] == "session_unsupported" and "can't limit a session's tools" in err["message"]
 
 
 def test_profile_without_tools_adds_no_flag(fake_repo, nak):
@@ -392,34 +354,3 @@ def test_last_launch_is_remembered(world, launched):
     assert ops.last_launch() == {}
     ops.run("claude", "swap")
     assert ops.last_launch() == {"agent": "claude", "profile": "swap"}
-
-
-# ---------------------------------------------------------------- launch_setup
-
-def test_setup_is_empty_when_the_session_can_start(world):
-    d = ops.launch_setup("claude", "swap")
-    assert d["ready"] and d["steps"] == []
-
-
-def test_setup_steps_make_codex_ready(world):
-    d = ops.launch_setup("codex", "swap")
-    assert not d["ready"] and d["fixable"] and [(s["id"], s["done"]) for s in d["steps"]] == [("profile", False), ("apply", False)]
-    assert "lib-skill" in d["steps"][1]["text"] and d["after"] == []
-    ops.set_profile("swap")
-    assert [s["done"] for s in ops.launch_setup("codex", "swap")["steps"]] == [True, False]
-    ops.apply(ops.make_plan()[1])
-    assert ops.launch_setup("codex", "swap")["ready"]
-
-
-def test_setup_says_when_applying_would_not_help(world, fake_repo):
-    (fake_repo / "profiles" / "limited.toml").write_text('skills = ["lib-skill"]\ntools = ["read"]\n')
-    d = ops.launch_setup("codex", "limited")
-    assert not d["fixable"] and d["steps"] == [] and "limit a session's tools" in d["reason"]
-
-
-def test_setup_mentions_trusting_hooks_in_codex(world):
-    ops.new_hook("guard", "before-shell")
-    assert ops.launch_setup("codex", "swap")["after"] == []         # off
-    ops.set_entry_enabled("hook", "guard", True)
-    assert "/hooks" in ops.launch_setup("codex", "swap")["after"][0]
-    assert ops.launch_setup("antigravity", "swap")["after"] == []

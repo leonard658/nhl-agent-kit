@@ -205,9 +205,9 @@ def test_fork_single_agent_scope_goes_to_agents_folder(repo, up, nak):
     assert (repo / "agents" / "claude" / "fx" / "SKILL.md").is_file()
 
 
-def test_fork_refusals(repo, up, nak):
+def test_fork_refusals(two_agents, repo, up, nak):
     assert json.loads(nak("fork", "kit-canary", "--json")[1])["error"]["code"] == "not_vendor"
-    assert add(nak, up, "--agents", "claude,codex")[0] == 0
+    assert add(nak, up, "--agents", "claude,other")[0] == 0
     assert json.loads(nak("fork", "fx", "--yes", "--json")[1])["error"]["code"] == "fork_scoped"
 
 

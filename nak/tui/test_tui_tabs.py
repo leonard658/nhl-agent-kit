@@ -46,18 +46,17 @@ ROLE = "---\nname: kit-reader\ndescription: Reads things.\ntools: [read, grep]\n
 @tui()
 async def roles_tab(app, pilot):
     await open_tab(app, pilot, "roles")
-    assert rows(app, "roles-table") == [("kit-reader", "claude, codex, antigravity", "read, grep", "fast", "-", "pending")]
+    assert rows(app, "roles-table") == [("kit-reader", "read, grep", "fast", "-", "pending")]
     assert app.focused is table(app, "roles-table")
     await pilot.press("enter")
     assert isinstance(app.screen, TextScreen)
     text = screen_text(app)
     assert "--- roles/kit-reader.md" in text and "You read files." in text
-    assert "--- claude: pending; tools enforced" in text
-    assert "--- codex: pending; tools NOT enforced" in text and "can't limit a role's tools" in text
+    assert "--- pending; only the tools below -> " in text and "tools: Read, Grep" in text
     await pilot.press("escape")
     assert "kit-reader" in plan_text(app)
     await apply(app, pilot)
-    assert rows(app, "roles-table")[0][5] == "applied"
+    assert rows(app, "roles-table")[0][4] == "applied"
 
 
 def test_roles_tab(world, fake_repo):
@@ -72,14 +71,13 @@ def test_roles_tab(world, fake_repo):
 async def plugins_tab(app, pilot, cli):
     await open_tab(app, pilot, "plugins")
     assert rows(app, "plugins-table") == [
-        ("antigravity", "plugin", "kit-plugin", "blocked"),
-        ("claude", "marketplace", "kit-market", "pending"),
-        ("claude", "plugin", "kit-plugin@kit-market", "pending"),
-        ("claude", "plugin", "other@x", "extra"),
+        ("marketplace", "kit-market", "pending"),
+        ("plugin", "kit-plugin@kit-market", "pending"),
+        ("plugin", "other@x", "extra"),
     ]
-    assert "+ plugin  kit-plugin@kit-market → claude" in plan_text(app)
+    assert "+ plugin  kit-plugin@kit-market" in plan_text(app)
     t = table(app, "plugins-table")
-    t.cursor_coordinate = (2, 0)
+    t.cursor_coordinate = (1, 0)
     await pilot.press("enter")
     text = screen_text(app)
     assert "the plan installs it" in text and "claude plugin install kit-plugin@kit-market" in text
@@ -87,9 +85,8 @@ async def plugins_tab(app, pilot, cli):
     await pilot.press("escape")
     await apply(app, pilot)
     assert ["claude", "plugin", "install", "kit-plugin@kit-market"] in cli.calls
-    assert not [c for c in cli.calls if c[0] == "agy"]
-    got = {r[2]: r[3] for r in rows(app, "plugins-table")}
-    assert got == {"kit-plugin": "blocked", "kit-market": "installed", "kit-plugin@kit-market": "installed",
+    got = {r[1]: r[2] for r in rows(app, "plugins-table")}
+    assert got == {"kit-market": "installed", "kit-plugin@kit-market": "installed",
                    "other@x": "extra"}
 
 
@@ -110,18 +107,13 @@ def test_plugins_tab(world, fake_repo, fake_home, monkeypatch):
 @tui()
 async def builtins_tab(app, pilot):
     await open_tab(app, pilot, "builtins")
-    got = rows(app, "builtins-table")
-    assert ("claude", "code-review", "off", "pending") in got
-    assert ("codex", "skill-installer", "off", "pending") in got
-    assert ("antigravity", "-", "-", "not supported (no builtins key in targets.toml)") in got
+    assert rows(app, "builtins-table") == [("code-review", "off", "pending")]
     await apply(app, pilot)
-    got = rows(app, "builtins-table")
-    assert ("claude", "code-review", "off", "applied") in got and ("codex", "skill-installer", "off", "applied") in got
+    assert rows(app, "builtins-table") == [("code-review", "off", "applied")]
 
 
 def test_builtins_tab(world, fake_repo):
-    (fake_repo / "builtins.toml").write_text('[claude]\noverrides = { "code-review" = "off" }\n\n'
-                                             '[codex]\ndisable = ["skill-installer"]\n')
+    (fake_repo / "builtins.toml").write_text('[claude]\noverrides = { "code-review" = "off" }\n')
     builtins_tab()
 
 

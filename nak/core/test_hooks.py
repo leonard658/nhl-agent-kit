@@ -1,4 +1,4 @@
-"""hooks.yaml -> each agent's hook config, and the nak hook runner."""
+"""hooks.yaml -> the agent's hook config, and the nak hook runner."""
 import json
 import shutil
 import sys
@@ -21,7 +21,7 @@ def setup(repo, yaml_text, scripts=("kit-block.py",)):
 BLOCK = "kit-block:\n  event: before-shell\n  script: kit-block.py\n"
 
 
-def test_written_in_each_agents_shape(fake_repo, fake_home, nak):
+def test_written_into_settings_json(fake_repo, fake_home, nak):
     setup(fake_repo, BLOCK)
     code, out, err = nak("apply", "--yes")
     assert code == 0, out + err
@@ -32,11 +32,6 @@ def test_written_in_each_agents_shape(fake_repo, fake_home, nak):
     assert cmd.startswith(Path(sys.executable).as_posix()) and "-m nak" in cmd
     assert f"--repo {fake_repo.as_posix()}" in cmd and "hook kit-block --agent claude --event before-shell" in cmd
     assert f"--home {fake_home.as_posix()}" in cmd           # the hook sees the same home nak applied with
-    x = json.loads((fake_home / ".codex" / "hooks.json").read_text())
-    assert x["hooks"]["PreToolUse"][0]["matcher"] == "^Bash$"
-    g = json.loads((fake_home / ".gemini" / "config" / "hooks.json").read_text())
-    assert g["nak-kit-block"]["PreToolUse"][0]["matcher"] == "run_command"
-    assert "--agent antigravity" in g["nak-kit-block"]["PreToolUse"][0]["hooks"][0]["command"]
 
 
 def test_existing_hooks_kept_and_undo(fake_repo, fake_home, nak):
@@ -57,36 +52,32 @@ def test_existing_hooks_kept_and_undo(fake_repo, fake_home, nak):
     assert s.read_bytes() == before
 
 
-def test_codex_trust_note_and_flat_events(fake_repo, fake_home, nak):
-    shutil.copytree(REPO / "hooks", fake_repo / "hooks")
-    (fake_repo / "hooks" / "hooks.yaml").write_text("session-check:\n  event: session-start\n  script: session-check.py\n")
-    code, out, _ = nak("plan")
-    assert "review them in its /hooks" in out
+def test_an_event_without_a_matcher(fake_repo, fake_home, nak):
+    setup(fake_repo, "session-check:\n  event: session-start\n  script: session-check.py\n", ("session-check.py",))
     nak("apply", "--yes")
-    g = json.loads((fake_home / ".gemini" / "config" / "hooks.json").read_text())
-    assert g["nak-session-check"]["SessionStart"][0]["type"] == "command"          # flat: no matcher group
     c = json.loads((fake_home / ".claude" / "settings.json").read_text())
     assert "matcher" not in c["hooks"]["SessionStart"][0]
 
 
-def test_event_an_agent_lacks_is_skipped(fake_repo, fake_home, nak):
-    shutil.copytree(REPO / "hooks", fake_repo / "hooks")
-    (fake_repo / "hooks" / "hooks.yaml").write_text("log-skill-use:\n  event: skill-loaded\n  script: log-skill-use.py\n")
+def test_event_an_agent_lacks_is_skipped(two_agents, fake_home, nak):
+    f = two_agents / "targets.toml"
+    head, other = f.read_text(encoding="utf-8").split("[other]\n")
+    f.write_text(head + "[other]\n" + other.replace(', skill-loaded = "PreToolUse|Skill"', ""), encoding="utf-8")
+    setup(two_agents, "log-skill-use:\n  event: skill-loaded\n  script: log-skill-use.py\n", ("log-skill-use.py",))
     code, out, err = nak("apply", "--yes")
-    assert "Codex has no skill-loaded event" in err and "Antigravity has no skill-loaded event" in err
+    assert "Other has no skill-loaded event" in err
     assert json.loads((fake_home / ".claude" / "settings.json").read_text())["hooks"]["PreToolUse"][0]["matcher"] == "Skill"
-    assert not (fake_home / ".codex" / "hooks.json").exists()
+    assert not (fake_home / ".other" / "settings.json").exists()
 
 
-def test_disabled_agents_and_match_override(fake_repo, fake_home, nak):
-    setup(fake_repo, BLOCK + "  enabled: false\n")
-    code, body = nak("plan", "--json")[0], json.loads(nak("plan", "--json")[1])
-    assert body["data"]["files"] == []
-    setup(fake_repo, BLOCK + "  agents: [antigravity]\n  match: { antigravity: 'run_command|send_command_input' }\n")
+def test_disabled_agents_and_match_override(two_agents, fake_home, nak):
+    setup(two_agents, BLOCK + "  enabled: false\n")
+    assert json.loads(nak("plan", "--json")[1])["data"]["files"] == []
+    setup(two_agents, BLOCK + "  agents: [claude]\n  match: { claude: 'Bash|Monitor' }\n")
     nak("apply", "--yes")
-    g = json.loads((fake_home / ".gemini" / "config" / "hooks.json").read_text())
-    assert g["nak-kit-block"]["PreToolUse"][0]["matcher"] == "run_command|send_command_input"
-    assert not (fake_home / ".claude" / "settings.json").exists()
+    c = json.loads((fake_home / ".claude" / "settings.json").read_text())
+    assert c["hooks"]["PreToolUse"][0]["matcher"] == "Bash|Monitor"
+    assert not (fake_home / ".other" / "settings.json").exists()
 
 
 @pytest.mark.parametrize("text,msg", [
@@ -107,78 +98,64 @@ def test_bad_hooks_yaml_stops_the_plan(fake_repo, nak, text, msg):
 
 CLAUDE = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo KIT-BLOCK-ME"},
           "cwd": "."}
-AGY = {"hookEventName": "PreToolUse", "toolCall": {"name": "run_command", "args": {"CommandLine": "echo KIT-BLOCK-ME"}},
-       "cwd": "."}
+def run(repo, name, agent, event, payload):
+    return hooks.run(name, agent, event, json.dumps(payload), repo)
 
 
-def run(repo, name, agent, event, payload, style):
-    return hooks.run(name, agent, event, json.dumps(payload), repo, style)
-
-
-def test_runner_blocks_in_each_convention(fake_repo):
+def test_runner_blocks_with_exit_2(fake_repo):
     setup(fake_repo, BLOCK)
-    assert run(fake_repo, "kit-block", "claude", "before-shell", CLAUDE, "exit2") == \
+    assert run(fake_repo, "kit-block", "claude", "before-shell", CLAUDE) == \
         (2, "", "kit-block: blocked a command containing KIT-BLOCK-ME\n")
-    code, out, err = run(fake_repo, "kit-block", "antigravity", "before-shell", AGY, "json-deny")
-    assert code == 0 and json.loads(out) == {"decision": "deny",
-                                             "reason": "kit-block: blocked a command containing KIT-BLOCK-ME"}
 
 
 def test_runner_allows_other_commands(fake_repo):
     setup(fake_repo, BLOCK)
     ok = {**CLAUDE, "tool_input": {"command": "echo hi"}}
-    assert run(fake_repo, "kit-block", "codex", "before-shell", ok, "exit2") == (0, "", "")
-    ok = {**AGY, "toolCall": {"name": "run_command", "args": {"CommandLine": "dir"}}}
-    assert run(fake_repo, "kit-block", "antigravity", "before-shell", ok, "json-deny") == (0, "{}", "")
+    assert run(fake_repo, "kit-block", "claude", "before-shell", ok) == (0, "", "")
 
 
 def test_runner_fails_open(fake_repo):
     setup(fake_repo, BLOCK + "broken:\n  event: before-shell\n  script: broken.py\n", ())
     shutil.copy(REPO / "hooks" / "kit-block.py", fake_repo / "hooks" / "kit-block.py")
     (fake_repo / "hooks" / "broken.py").write_text("raise SystemExit(5)\n")
-    code, out, err = run(fake_repo, "broken", "claude", "before-shell", CLAUDE, "exit2")
+    code, out, err = run(fake_repo, "broken", "claude", "before-shell", CLAUDE)
     assert code == 0 and "failed (exit 5)" in err
-    code, out, err = run(fake_repo, "missing", "antigravity", "before-shell", AGY, "json-deny")
-    assert (code, out) == (0, "{}") and "no hook 'missing'" in err
-    code, out, err = hooks.run("kit-block", "claude", "before-shell", "not json", fake_repo, "exit2")
+    code, out, err = run(fake_repo, "missing", "claude", "before-shell", CLAUDE)
+    assert (code, out) == (0, "") and "no hook 'missing'" in err
+    code, out, err = hooks.run("kit-block", "claude", "before-shell", "not json", fake_repo)
     assert code == 0
 
 
 def test_runner_session_start_context(fake_repo):
     setup(fake_repo, "say:\n  event: session-start\n  script: say.py\n", ())
     (fake_repo / "hooks" / "say.py").write_text("print('nak: 2 change(s) waiting')\n")
-    assert run(fake_repo, "say", "claude", "session-start", {}, "exit2") == (0, "nak: 2 change(s) waiting", "")
-    code, out, _ = run(fake_repo, "say", "antigravity", "session-start", {}, "json-deny")
-    assert json.loads(out) == {"injectSteps": [{"systemMessage": {"systemMessage": "nak: 2 change(s) waiting"}}]}
+    assert run(fake_repo, "say", "claude", "session-start", {}) == (0, "nak: 2 change(s) waiting", "")
 
 
 def test_runner_neutral_payload(fake_repo):
     setup(fake_repo, "echo:\n  event: before-shell\n  script: echo.py\n", ())
     (fake_repo / "hooks" / "echo.py").write_text(
         "import json,sys,os\np=json.load(sys.stdin)\np.pop('raw')\nsys.stderr.write(json.dumps([p, os.environ['NAK_HOOK_AGENT']]))\nsys.exit(2)\n")
-    _, _, err = run(fake_repo, "echo", "claude", "before-shell", CLAUDE, "exit2")
+    _, _, err = run(fake_repo, "echo", "claude", "before-shell", CLAUDE)
     p, agent = json.loads(err)
     assert p == {"agent": "claude", "event": "before-shell", "tool": "Bash", "command": "echo KIT-BLOCK-ME",
                  "path": None, "skill": None, "cwd": "."} and agent == "claude"
-    _, out, _ = run(fake_repo, "echo", "antigravity", "before-shell", AGY, "json-deny")
-    p, _ = json.loads(json.loads(out)["reason"])
-    assert p["tool"] == "run_command" and p["command"] == "echo KIT-BLOCK-ME"
 
 
 def test_log_skill_use(fake_repo, fake_home):
     shutil.copytree(REPO / "hooks", fake_repo / "hooks", dirs_exist_ok=True)
     payload = {"hook_event_name": "PreToolUse", "tool_name": "Skill", "tool_input": {"skill": "kit-canary"}}
-    assert run(fake_repo, "log-skill-use", "claude", "skill-loaded", payload, "exit2") == (0, "", "")
+    assert run(fake_repo, "log-skill-use", "claude", "skill-loaded", payload) == (0, "", "")
     lines = (fake_home / ".local" / "state" / "nak" / "usage.jsonl").read_text().splitlines()
     assert json.loads(lines[0])["skill"] == "kit-canary" and json.loads(lines[0])["agent"] == "claude"
     other = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
-    run(fake_repo, "log-skill-use", "claude", "skill-loaded", other, "exit2")
+    run(fake_repo, "log-skill-use", "claude", "skill-loaded", other)
     assert len((fake_home / ".local" / "state" / "nak" / "usage.jsonl").read_text().splitlines()) == 1
 
 
 def test_session_check_says_what_is_pending(fake_repo, fake_home):
     shutil.copytree(REPO / "hooks", fake_repo / "hooks", dirs_exist_ok=True)
-    code, out, err = run(fake_repo, "session-check", "claude", "session-start", {}, "exit2")
+    code, out, err = run(fake_repo, "session-check", "claude", "session-start", {})
     assert code == 0 and out.startswith("nak: ") and "not applied on this machine" in out, err
 
 
@@ -190,18 +167,13 @@ def test_cli_hook_command(fake_repo, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         main(["hook", "kit-block", "--agent", "claude", "--event", "before-shell"])
     assert e.value.code == 2 and "blocked" in capsys.readouterr().err
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(AGY)))
-    with pytest.raises(SystemExit) as e:
-        main(["hook", "kit-block", "--agent", "antigravity", "--event", "before-shell"])
-    assert e.value.code == 0 and json.loads(capsys.readouterr().out)["decision"] == "deny"
-
 
 
 def test_skill_loaded_script_runs_only_for_skill_loads(fake_repo, fake_home):
     setup(fake_repo, "mark:\n  event: skill-loaded\n  script: mark.py\n", ())
     marker = fake_home / "ran.txt"
     (fake_repo / "hooks" / "mark.py").write_text(f"open(r'{marker}', 'a').write('x')\n")
-    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Bash", "tool_input": {"command": "ls"}}, "exit2")
+    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
     assert not marker.exists()
-    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Skill", "tool_input": {"skill": "x"}}, "exit2")
+    run(fake_repo, "mark", "claude", "skill-loaded", {"tool_name": "Skill", "tool_input": {"skill": "x"}})
     assert marker.read_text() == "x"

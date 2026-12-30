@@ -516,7 +516,7 @@ def hook_rows() -> dict:
     for h in hooksmod.load_hooks(st.repo, problems):
         per = {}
         for a, ag in st.agents.items():
-            gets = (h.agents is None or a in h.agents) and h.event in (ag.config.get("hook_events") or {})
+            gets = (h.agents is None or a in h.agents) and h.event in ag.config["hook_events"]
             per[a] = ("on" if h.enabled else "off") if gets else "-"
         rows.append({"name": h.name, "event": h.event, "script": _rel(st, h.script), "enabled": h.enabled,
                      "agents": per, "match": h.match, "timeout": h.timeout})
@@ -524,40 +524,29 @@ def hook_rows() -> dict:
 
 
 def mcp_rows() -> dict:
-    """mcp.yaml servers for the TUI: per agent "on", "off" or "-" (not for that agent, or
-    an mcp_config.json agent (Antigravity), which can't take a token or env var names)."""
+    """mcp.yaml servers for the TUI: per agent "on", "off" or "-" (not for that agent)."""
     from nak.core import mcp as mcpmod
     st = load()
     problems: list = []
     rows = []
     for s in mcpmod.load_servers(st.repo, problems):
-        per = {}
-        for a, ag in st.agents.items():
-            how = ag.config.get("mcp") or ""
-            gets = (s.agents is None or a in s.agents) and bool(how)
-            if how.endswith(".json") and mcpmod.antigravity_json(s) is None:
-                gets = False                                # can't take a token or env var names
-            per[a] = ("on" if s.enabled else "off") if gets else "-"
+        per = {a: "-" if s.agents is not None and a not in s.agents else "on" if s.enabled else "off"
+               for a in st.agents}
         how = s.url or " ".join([s.command or "", *s.args]).strip()
         rows.append({"name": s.name, "how": how, "enabled": s.enabled, "agents": per,
                      "token_env": s.token_env, "env_vars": s.env_vars, "tools": s.tools, "approve": s.approve})
     return {"servers": rows, "problems": [p.message for p in problems]}
 
 
-def sample_hook_input(agent: str, event: str) -> str:
-    """A made-up payload in the agent's own shape, for trying a hook by hand
+def sample_hook_input(event: str) -> str:
+    """A made-up payload in Claude Code's shape, for trying a hook by hand
     (nak hook <name> --agent X --event Y --sample)."""
     import json
     cwd = os.getcwd()
-    if agent == "antigravity":
-        calls = {"before-shell": {"name": "run_command", "args": {"CommandLine": "echo nak-sample"}},
-                 "after-edit": {"name": "write_to_file", "args": {"TargetFile": os.path.join(cwd, "sample.txt")}}}
-        raw = {"toolCall": calls[event]} if event in calls else {}
-    else:
-        tool = {"before-shell": ("Bash", {"command": "echo nak-sample"}),
-                "after-edit": ("Edit", {"file_path": os.path.join(cwd, "sample.txt")}),
-                "skill-loaded": ("Skill", {"skill": "kit-canary"})}.get(event)
-        raw = {"tool_name": tool[0], "tool_input": tool[1]} if tool else {}
+    tool = {"before-shell": ("Bash", {"command": "echo nak-sample"}),
+            "after-edit": ("Edit", {"file_path": os.path.join(cwd, "sample.txt")}),
+            "skill-loaded": ("Skill", {"skill": "kit-canary"})}.get(event)
+    raw = {"tool_name": tool[0], "tool_input": tool[1]} if tool else {}
     raw["cwd"] = cwd
     raw["hook_event_name"] = event
     return json.dumps(raw)
@@ -605,25 +594,21 @@ def context(cwd: Path | None = None) -> dict:
         if not h.enabled:
             continue
         for a, agent in st.agents.items():
-            if (h.agents is None or a in h.agents) and h.event in (agent.config.get("hook_events") or {}):
+            if (h.agents is None or a in h.agents) and h.event in agent.config["hook_events"]:
                 rows.append({"agent": a, "kind": "hook", "name": f"{h.name} ({h.event})", "source": "kit"})
     g = st.repo / "instructions" / "global.md"
     if g.is_file() and g.read_text(encoding="utf-8").strip():
-        for a, agent in st.agents.items():
-            if agent.config.get("import"):
-                rows.append({"agent": a, "kind": "instructions", "name": "instructions/global.md", "source": "kit"})
+        rows += [{"agent": a, "kind": "instructions", "name": "instructions/global.md", "source": "kit"} for a in st.agents]
     from nak.core import mcp as mcpmod
     for s in mcpmod.load_servers(st.repo, []):
         if not s.enabled:
             continue
-        for a, agent in st.agents.items():
-            if (s.agents is None or a in s.agents) and agent.config.get("mcp"):
+        for a in st.agents:
+            if s.agents is None or a in s.agents:
                 rows.append({"agent": a, "kind": "mcp", "name": s.name, "source": "kit"})
     for a, pol in wants.builtins_policy(st, []).items():
         for n, v in sorted((pol.get("overrides") or {}).items()):
             rows.append({"agent": a, "kind": "built-in", "name": f"{n} = {v}", "source": "kit"})
-        for n in pol.get("disable") or []:
-            rows.append({"agent": a, "kind": "built-in", "name": f"{n} = off", "source": "kit"})
     proj = project_items(cwd)
     for i in proj["items"]:
         for a in i["agents"]:
@@ -644,23 +629,12 @@ def restore(name: str) -> dict:
     return retire.restore(load(), name)
 
 
-def deprecate_agent(agent: str, reason: str | None = None) -> dict:
-    from nak.core import retire
-    return retire.deprecate_agent(load(), agent, reason)
-
-
-def restore_agent(agent: str) -> dict:
-    from nak.core import retire
-    return retire.restore_agent(load(), agent)
-
-
 # ---------------------------------------------------------------- built-in skills
 
 def builtins() -> dict:
     """builtins.toml per agent, each setting marked applied or pending (from the agent's
     settings file as it is now)."""
     import json as _json
-    import tomllib as _tomllib
     from nak.core import wants
     st = load()
     problems = []
@@ -668,39 +642,24 @@ def builtins() -> dict:
     rows = []
     for agent, p in pol.items():
         f = st.agents[agent].paths["settings"]
-        if p["how"] == "skill-overrides":
-            try:
-                cur = _json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else {}
-            except ValueError:
-                cur = {}
-            ov = cur.get("skillOverrides") or {}
-            for n, v in sorted((p.get("overrides") or {}).items()):
-                rows.append({"agent": agent, "skill": n, "setting": v, "status": "applied" if ov.get(n) == v else "pending"})
-            if p.get("disable_bundled"):
-                rows.append({"agent": agent, "skill": "(all bundled)", "setting": "off",
-                             "status": "applied" if cur.get("disableBundledSkills") is True else "pending"})
-        else:
-            try:
-                cur = _tomllib.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
-            except _tomllib.TOMLDecodeError:
-                cur = {}
-            sk = cur.get("skills") or {}
-            off = {c.get("name") for c in (sk.get("config") or []) if c.get("enabled") is False}
-            for n in p.get("disable") or []:
-                rows.append({"agent": agent, "skill": n, "setting": "off", "status": "applied" if n in off else "pending"})
-            if p.get("bundled") is False:
-                rows.append({"agent": agent, "skill": "(all bundled)", "setting": "off",
-                             "status": "applied" if (sk.get("bundled") or {}).get("enabled") is False else "pending"})
-    unsupported = sorted(a for a, ag in st.agents.items() if not ag.config.get("builtins"))
-    return {"builtins": rows, "unsupported": unsupported,
-            "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
+        try:
+            cur = _json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else {}
+        except ValueError:
+            cur = {}
+        ov = cur.get("skillOverrides") or {}
+        for n, v in sorted((p.get("overrides") or {}).items()):
+            rows.append({"agent": agent, "skill": n, "setting": v, "status": "applied" if ov.get(n) == v else "pending"})
+        if p.get("disable_bundled"):
+            rows.append({"agent": agent, "skill": "(all bundled)", "setting": "off",
+                         "status": "applied" if cur.get("disableBundledSkills") is True else "pending"})
+    return {"builtins": rows, "problems": [{"level": p.level, "code": p.code, "message": p.message} for p in problems]}
 
 
 # ---------------------------------------------------------------- roles / plugins (read-only views)
 
 def roles() -> dict:
-    """Each role in roles/ and, per agent it goes to, the file nak writes, the tools that
-    file gets, whether the agent enforces them, and whether that file is applied yet."""
+    """Each role in roles/ and, per agent it goes to, the file nak writes, the tools the
+    role is limited to (none: every tool the session has), and whether that file is applied yet."""
     from nak.core import roles as rolesmod
     st = load()
     problems = []
@@ -710,21 +669,15 @@ def roles() -> dict:
         for a, agent in st.agents.items():
             if r.agents is not None and a not in r.agents:
                 continue
-            folder, fmt = agent.paths.get("agents"), agent.config.get("agent_format")
-            if folder is None or fmt not in ("md", "toml"):
-                per.append({"agent": a, "file": None, "tools": [], "enforced": False, "notes": ["no roles for this agent"],
-                            "status": "unsupported", "text": ""})
-                continue
-            fname, text, notes = rolesmod.render(r, a, agent.config)
-            f = folder / fname
+            fname, text = rolesmod.render(r, agent.config)
+            f = agent.paths["agents"] / fname
             try:
                 now = f.read_text(encoding="utf-8") if f.is_file() else None
             except OSError:
                 now = None
             status = "applied" if now == text else "pending" if now is None else "changed"
-            enforced = r.tools is not None and agent.config.get("tool_limits") != "none"
-            per.append({"agent": a, "file": str(f), "tools": rolesmod._mapped_tools(agent.config, r.tools),
-                        "enforced": enforced, "notes": notes, "status": status, "text": text})
+            per.append({"agent": a, "file": str(f), "status": status, "text": text,
+                        "tools": rolesmod._mapped_tools(agent.config, r.tools or [])})
         out.append({"name": r.name, "description": r.description, "tools": r.tools, "model": r.model,
                     "skills": r.skills, "agents": r.agents, "path": _rel(st, r.path),
                     "source": r.path.read_text(encoding="utf-8"), "per_agent": per})
@@ -733,9 +686,8 @@ def roles() -> dict:
 
 def plugins() -> dict:
     """plugins.toml per agent: each marketplace and plugin, installed / pending / unknown
-    (can't read what's installed) / blocked (its CLI can't be kept out of the real home),
-    plus plugins installed but not declared (extra; nak never removes those)."""
-    from nak.core import commands, plugins as pluginsmod
+    (can't read what's installed), plus plugins installed but not declared (extra; nak never removes those)."""
+    from nak.core import plugins as pluginsmod
     st = load()
     problems: list = []
     out = {"cmd_wants": []}
@@ -746,18 +698,14 @@ def plugins() -> dict:
         if key not in cache:
             cache[key] = pluginsmod.present(w.agent, w.kind)
         now = cache[key]
-        if not commands.redirected(w.env):
-            status = "blocked"
-        elif now is None:
+        if now is None:
             status = "unknown"
         else:
             status = "installed" if w.name in now else "pending"
         seen.setdefault(key, set()).add(w.name)
         rows.append({"agent": w.agent, "kind": w.kind, "name": w.name, "status": status,
                      "add": [" ".join(c) for c in w.add], "remove": [" ".join(c) for c in w.remove]})
-    for a, agent in st.agents.items():
-        if agent.config.get("plugins") not in pluginsmod.KINDS:
-            continue
+    for a in st.agents:
         key = (a, "plugin")
         if key not in cache:
             cache[key] = pluginsmod.present(a, "plugin")
@@ -776,9 +724,7 @@ def author(topic: str, name: str | None = None, agent: str = "claude", brief: st
            dry_run: bool = False) -> dict:
     """Start an agent in the kit repo to write something with the user (nak author): the
     machine's skill set plus the skill nak ships for that topic (nak-author or
-    skill-scout), and an opening prompt. Where the agent can't add a skill for one session
-    (session_add in targets.toml), the prompt tells it to run `nak guide ...` instead.
-    The agent's skills folder is never touched."""
+    skill-scout), and an opening prompt. The agent's skills folder is never touched."""
     import dataclasses
     from nak.core import author as authormod
     from nak.core import bundled
@@ -786,29 +732,22 @@ def author(topic: str, name: str | None = None, agent: str = "claude", brief: st
     now = load()
     if agent not in now.agents:
         raise CoreError("unknown_agent", f"no agent '{agent}' in targets.toml ({', '.join(now.agents)})")
-    skill_name = authormod.TOPICS.get(topic, (None,))[0]
     a = now.agents[agent]
-    loaded = a.config.get("session_add") in sessmod.ADD_KINDS
-    prompt = authormod.author_prompt(topic, name, brief, loaded)
+    prompt = authormod.author_prompt(topic, name, brief)
+    skill = bundled.bundled_skills()[authormod.TOPICS[topic][0]]
     # The session keeps exactly what's linked now (not a pending profile) and adds only the
-    # shipped skill. An agent that can't add one gets a plain session and the prompt.
+    # shipped skill. Links left for deleted skills get hidden; harmless.
     owned, _ = sessmod._present(a, now.repo)
     linked = [now.skills[n] for n in sorted(owned) if n in now.skills]
-    if loaded:
-        skill = bundled.bundled_skills()[skill_name]
-        target = dataclasses.replace(now, profile=CUSTOM, active={**now.active, agent: [*linked, skill]})
-        s = sessmod.build(now, target, agent)          # links left for deleted skills get hidden; harmless
-    else:
-        s = sessmod.Session(agent, now.profile, add=[], remove=[], keep=sorted(owned), flags=[])
-    flag = a.config.get("prompt_flag")
-    extra = [flag, prompt] if flag else [prompt]
-    out = {**s.to_dict(), "topic": topic, "name": name, "skill": skill_name, "skill_loaded": loaded,
-           "prompt": prompt, "cwd": str(now.repo), "command": sessmod.display(a, s, extra),
+    target = dataclasses.replace(now, profile=CUSTOM, active={**now.active, agent: [*linked, skill]})
+    s = sessmod.build(now, target, agent)
+    out = {**s.to_dict(), "topic": topic, "name": name, "skill": skill.name,
+           "prompt": prompt, "cwd": str(now.repo), "command": sessmod.display(a, s, [prompt]),
            "dry_run": dry_run, "exit_code": None}
     if dry_run:
         return out
-    cmd = sessmod.command(a, s, extra)
-    sessmod.prepare(s, a, now.repo)
+    cmd = sessmod.command(a, s, [prompt])
+    sessmod.prepare(s, now.repo)
     with planmod.lock():
         out["pruned"] = [str(p) for p in sessmod.prune(agent, now.repo, keep=s.session_dir)]
     out["exit_code"] = subprocess.run(cmd, cwd=now.repo).returncode     # the agent gets this terminal, in the kit
@@ -825,42 +764,8 @@ def session_contents(agent: str, profile: str | None = None) -> dict:
     if profile is not None:
         _check_profile(now, profile)
     s = sessmod.build(now, load(profile=profile or now.profile), agent)
-    sessmod.prepare(s, now.agents[agent], now.repo)
+    sessmod.prepare(s, now.repo)
     return contents.read(now, s, Path.cwd())
-
-
-def launch_setup(agent: str, profile: str | None = None) -> dict:
-    """What stands between this agent and a session with this profile. An agent that can't
-    change its skills for one session needs the profile to be this machine's, and applied.
-    {"ready", "fixable", "reason", "steps": [{"id", "done", "text"}], "after": [...]}:
-    fixable means doing the steps in order (set_profile, then apply) makes it ready."""
-    from nak.core import session as sessmod
-    now = load()
-    if profile is not None:
-        _check_profile(now, profile)
-    profile = profile or now.profile
-    target = load(profile=profile)
-    out = {"agent": agent, "profile": profile, "ready": True, "fixable": True, "reason": None, "steps": [], "after": []}
-    try:
-        sessmod.build(now, target, agent)
-        return out
-    except CoreError as e:
-        out.update(ready=False, reason=e.message)
-    try:
-        sessmod.build(now, target, agent, as_if_applied=True)
-    except CoreError as e:                              # e.g. a tool limit the agent can't keep
-        out.update(fixable=False, reason=e.message)
-        return out
-    a = now.agents[agent]
-    current = now.profile == profile
-    skills = ", ".join(s.name for s in target.active[agent]) or "no skills"
-    out["steps"] = [
-        {"id": "profile", "done": current,
-         "text": f"Make {profile} this machine's profile" + ("" if current else f" (now {now.profile})")},
-        {"id": "apply", "done": False, "text": f"Apply it, so {a.name}'s skills folder has: {skills}"}]
-    if a.config.get("hook_trust") == "review" and any(h["agents"].get(agent) == "on" for h in hook_rows()["hooks"]):
-        out["after"].append(f"In {a.name}, open /hooks once and trust nak's hooks; it doesn't run them until you do.")
-    return out
 
 
 def _launch_file() -> Path:
@@ -896,7 +801,7 @@ def run(agent: str, profile: str | None = None, extra: list[str] | None = None, 
     if dry_run:
         return out
     cmd = sessmod.command(a, s, extra)
-    sessmod.prepare(s, a, now.repo)
+    sessmod.prepare(s, now.repo)
     with planmod.lock():
         out["pruned"] = [str(p) for p in sessmod.prune(agent, now.repo, keep=s.session_dir)]
     _remember_launch(agent, s.profile)

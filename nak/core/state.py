@@ -26,7 +26,7 @@ can also hold what a session gets besides skills (used by nak run):
 
     skills = ["help", "kit"]
     tools  = ["read", "grep", "glob"]   # neutral tool names: the only tools a session gets
-    mcp    = ["context7"]               # MCP servers from mcp.yaml (phase 8)
+    mcp    = ["context7"]               # MCP servers from mcp.yaml
 """
 from __future__ import annotations
 
@@ -42,8 +42,14 @@ from nak.core.errors import CoreError
 PROFILE_DEFAULT = "default"
 NEUTRAL_TOOLS = ("read", "grep", "glob", "edit", "write", "shell", "web")
 PROFILE_KEYS = ("skills", "tools", "mcp")
-REQUIRED_AGENT_KEYS = ("name", "cli", "skills")
-PATH_KEYS = ("skills", "agents", "settings", "hooks", "mcp", "instructions")
+PATH_KEYS = ("skills", "agents", "settings", "hooks", "instructions")
+# How nak does each thing for an agent, and the shapes it knows (targets.toml describes them).
+MECHANISMS = {"agent_format": ("md",), "hooks_format": ("settings-json",), "permissions": ("json",),
+              "builtins": ("skill-overrides",), "mcp": ("cli",), "plugins": ("claude-cli",),
+              "session_add": ("add-dir",), "session_remove": ("skill-overrides",), "session_tools": ("tools-flag",),
+              "session_mcp": ("mcp-config",), "session_contents": ("init-event",)}
+REQUIRED_AGENT_KEYS = ("name", "cli", "auth", *PATH_KEYS, "import", "project_skills", "tools", "models",
+                       "hook_events", *MECHANISMS)
 
 
 class StateError(CoreError):
@@ -64,7 +70,7 @@ class Agent:
     name: str
     cli: str
     skills: Path                # home-expanded
-    paths: dict[str, Path]      # every path key present (skills, agents, settings, ...), home-expanded
+    paths: dict[str, Path]      # every path key (skills, agents, settings, ...), home-expanded
     config: dict                # the raw targets.toml section
 
 
@@ -86,7 +92,7 @@ class Skill:
 
     @property
     def scope(self) -> str | None:
-        """Which agents can have it, for messages: "claude" or "claude, codex"; None = every agent."""
+        """Which agents can have it, for messages: "claude"; None = every agent."""
         if self.agent:
             return self.agent
         return ", ".join(self.only) if self.only is not None else None
@@ -139,11 +145,15 @@ def load_agents(repo: Path) -> dict[str, Agent]:
             raise StateError("bad_targets", f"{f}: [{agent_id}] is missing {', '.join(missing)}")
         agent_paths = {}
         for k in PATH_KEYS:
-            v = cfg.get(k)
-            if v and v != "cli":
-                if not isinstance(v, str) or not v.startswith("~/"):
-                    raise StateError("bad_targets", f"{f}: [{agent_id}] {k} must start with ~/ (got {v!r})")
-                agent_paths[k] = paths.expand(v)
+            v = cfg[k]
+            if not isinstance(v, str) or not v.startswith("~/"):
+                raise StateError("bad_targets", f"{f}: [{agent_id}] {k} must start with ~/ (got {v!r})")
+            agent_paths[k] = paths.expand(v)
+        for k, known in MECHANISMS.items():
+            if cfg[k] not in known:
+                raise StateError("bad_targets", f"{f}: [{agent_id}] {k} must be one of {', '.join(known)} (got {cfg[k]!r})")
+        if "{path}" not in cfg["import"]:
+            raise StateError("bad_targets", f"{f}: [{agent_id}] import must be a line with {{path}} in it")
         agents[agent_id] = Agent(agent_id, cfg["name"], cfg["cli"], agent_paths["skills"], agent_paths, cfg)
     if not agents:
         raise StateError("bad_targets", f"{f}: no agents defined")

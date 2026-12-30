@@ -6,24 +6,18 @@
     github:
       url: https://api.githubcopilot.com/mcp/
       token_env: GITHUB_MCP_PAT   # the env var holding the token: a name, never the value
-      tools: [search_code]        # optional: only these tools (where the agent can)
+      tools: [search_code]        # optional, a wish: Claude Code can't limit them (the plan says so)
     context7:
       command: npx
       args: ["-y", "@upstash/context7-mcp"]
       env_vars: [CONTEXT7_KEY]    # names passed through from the environment
-      approve: true               # its tools run without asking (where the agent can)
-      agents: [claude, codex]     # optional: default every agent
+      approve: true               # its tools run without asking
+      agents: [claude]            # optional: default every agent
       enabled: false              # optional: listed, not written
 
-targets.toml `mcp` per agent:
-    "cli"            Claude Code: `claude mcp add-json --scope user` / `claude mcp remove`
-                     (command steps: ~/.claude.json is a busy state file). approve adds
-                     mcp__<server> to settings.json permissions.allow.
-    "~/...toml"      Codex: [mcp_servers.<name>] in nak's block of config.toml
-                     (bearer_token_env_var, env_vars, enabled_tools,
-                     default_tools_approval_mode = "approve").
-    "~/...json"      Antigravity: mcpServers.<name> in mcp_config.json. A token or env
-                     var names aren't supported there: such servers are skipped (warning).
+Claude Code (targets.toml `mcp` = "cli") takes them through `claude mcp add-json --scope user`
+/ `claude mcp remove`: command steps, because ~/.claude.json is a busy state file. approve
+adds mcp__<server> to settings.json permissions.allow.
 """
 from __future__ import annotations
 
@@ -109,7 +103,7 @@ def load_servers(repo: Path, problems: list[Problem]) -> list[Server]:
     return out
 
 
-# ---------------------------------------------------------------- each agent's form
+# ---------------------------------------------------------------- Claude Code's form
 
 def claude_json(s: Server) -> dict:
     if s.url:
@@ -121,38 +115,6 @@ def claude_json(s: Server) -> dict:
     env = dict(s.env) | {v: f"${{{v}}}" for v in s.env_vars}
     if env:
         d["env"] = env
-    return d
-
-
-def codex_toml(s: Server) -> str:
-    lines = [f"[mcp_servers.{s.name}]"]
-    if s.url:
-        lines.append(f"url = {json.dumps(s.url)}")
-        if s.token_env:
-            lines.append(f"bearer_token_env_var = {json.dumps(s.token_env)}")
-    else:
-        lines.append(f"command = {json.dumps(s.command)}")
-        lines.append(f"args = {json.dumps(s.args)}")
-        if s.env_vars:
-            lines.append(f"env_vars = {json.dumps(s.env_vars)}")
-    if s.tools is not None:
-        lines.append(f"enabled_tools = {json.dumps(s.tools)}")
-    if s.approve:
-        lines.append('default_tools_approval_mode = "approve"')
-    if s.env and not s.url:
-        lines.append(f"\n[mcp_servers.{s.name}.env]")
-        lines += [f"{k} = {json.dumps(v)}" for k, v in sorted(s.env.items())]
-    return "\n".join(lines)
-
-
-def antigravity_json(s: Server) -> dict | None:
-    if s.token_env or s.env_vars:
-        return None
-    if s.url:
-        return {"url": s.url}
-    d = {"command": s.command, "args": s.args}
-    if s.env:
-        d["env"] = dict(s.env)
     return d
 
 
@@ -186,75 +148,34 @@ def claude_present() -> set[str] | None:
 
 def mcp_wants(st: State, problems: list[Problem], out: dict):
     from nak.core.commands import CmdWant
-    from nak.core.files import BlockWant, JsonWant
+    from nak.core.files import JsonWant
     servers = [s for s in load_servers(st.repo, problems) if s.enabled]
     for agent_id, agent in st.agents.items():
-        how = agent.config.get("mcp")
         mine = [s for s in servers if s.agents is None or agent_id in s.agents]
-        if not mine:
-            continue
-        if not how:
-            problems.append(Problem("warning", "no_mcp", f"{agent.name} has no mcp key in targets.toml; servers not written"))
-            continue
-        if how == "cli":
-            allow = []
-            for s in mine:
-                spec = claude_json(s)
-                out["cmd_wants"].append(CmdWant(agent_id, "mcp", s.name, spec,
-                                                add=[[agent.cli, "mcp", "add-json", "--scope", "user", s.name,
-                                                      json.dumps(spec)]],
-                                                remove=[[agent.cli, "mcp", "remove", "--scope", "user", s.name]],
-                                                env=claude_env(),
-                                                note="takes effect in new sessions" if not s.tools else
-                                                f"Claude Code can't limit an MCP server's tools; {s.name} exposes all of them"))
-                if s.approve:
-                    allow.append(f"mcp__{s.name}")
-            if allow and agent.paths.get("settings"):
-                out["json_wants"].append(JsonWant(agent.paths["settings"], agent_id,
-                                                  items=[(("permissions", "allow"), a) for a in allow], what="MCP approval"))
-        elif how.endswith(".toml"):
-            target = agent.paths["mcp"]
-            out["block_wants"].append(BlockWant(target, agent_id, [("MCP servers (mcp.yaml)",
-                                                                    "\n\n".join(codex_toml(s) for s in mine))]))
-        elif how.endswith(".json"):
-            keys = {}
-            for s in mine:
-                d = antigravity_json(s)
-                if d is None:
-                    problems.append(Problem("warning", "mcp_unsupported", f"mcp.yaml {s.name}: {agent.name} can't take a "
-                                                                          "token or env var names from mcp.yaml; not written for it"))
-                    continue
-                keys[("mcpServers", s.name)] = d
-            if keys:
-                out["json_wants"].append(JsonWant(agent.paths["mcp"], agent_id, keys=keys, what="MCP servers"))
+        allow = []
+        for s in mine:
+            spec = claude_json(s)
+            out["cmd_wants"].append(CmdWant(agent_id, "mcp", s.name, spec,
+                                            add=[[agent.cli, "mcp", "add-json", "--scope", "user", s.name,
+                                                  json.dumps(spec)]],
+                                            remove=[[agent.cli, "mcp", "remove", "--scope", "user", s.name]],
+                                            env=claude_env(),
+                                            note="takes effect in new sessions" if not s.tools else
+                                            f"Claude Code can't limit an MCP server's tools; {s.name} exposes all of them"))
+            if s.approve:
+                allow.append(f"mcp__{s.name}")
+        if allow:
+            out["json_wants"].append(JsonWant(agent.paths["settings"], agent_id,
+                                              items=[(("permissions", "allow"), a) for a in allow], what="MCP approval"))
 
 
 # ---------------------------------------------------------------- one session (nak run)
 
-def session_flags(st: State, agent_id: str, names: list[str], folder: Path) -> tuple[list[str], dict | None]:
-    """(flags, file to write) giving one session these servers. Raises CoreError where the
-    agent can't."""
+def session_config(st: State, names: list[str]) -> dict:
+    """What --mcp-config reads to give one session these servers."""
     from nak.core.errors import CoreError
     servers = {s.name: s for s in load_servers(st.repo, [])}
     unknown = [n for n in names if n not in servers]
     if unknown:
         raise CoreError("unknown_mcp", f"no MCP server {', '.join(unknown)} in mcp.yaml")
-    how = st.agents[agent_id].config.get("session_mcp")
-    if how == "mcp-config":
-        return ["--mcp-config", str(folder / "mcp.json")], {"mcpServers": {n: claude_json(servers[n]) for n in names}}
-    if how == "config-flags":
-        flags = []
-        for n in names:
-            s = servers[n]
-            if s.url:
-                flags += ["-c", f"mcp_servers.{n}.url={json.dumps(s.url)}"]
-                if s.token_env:
-                    flags += ["-c", f"mcp_servers.{n}.bearer_token_env_var={json.dumps(s.token_env)}"]
-            else:
-                flags += ["-c", f"mcp_servers.{n}.command={json.dumps(s.command)}",
-                          "-c", f"mcp_servers.{n}.args={json.dumps(s.args)}"]
-            if s.approve:
-                flags += ["-c", f'mcp_servers.{n}.default_tools_approval_mode="approve"']
-        return flags, None
-    raise CoreError("session_unsupported", f"{st.agents[agent_id].name} can't add MCP servers for one session "
-                                           f"(profile lists mcp: {', '.join(names)})")
+    return {"mcpServers": {n: claude_json(servers[n]) for n in names}}

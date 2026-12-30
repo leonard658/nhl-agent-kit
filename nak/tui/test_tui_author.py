@@ -22,14 +22,14 @@ async def hooks_tab(app, pilot, repo):
     app.query_one("TabbedContent").active = "hooks"
     await pilot.pause()
     t = table(app, "hooks-table")
-    assert t.row_count == 1 and [str(c) for c in t.get_row("guard")[:4]] == ["guard", "off", "off", "off"]
+    assert t.row_count == 1 and [str(c) for c in t.get_row("guard")] == ["guard", "off", "before-shell"]
     assert "guard" not in plan_text(app)
     await pilot.press("space")
     await pilot.pause()
-    assert [str(c) for c in t.get_row("guard")[1:4]] == ["on", "on", "on"]
+    assert [str(c) for c in t.get_row("guard")] == ["guard", "on", "before-shell"]
     assert "enabled: false" not in (repo / "hooks" / "hooks.yaml").read_text()
     assert "hook guard is now on" in status_text(app)
-    assert "hooks.json" in plan_text(app) or "settings.json" in plan_text(app)
+    assert "settings.json" in plan_text(app)
     await pilot.press("enter")
     await pilot.pause()
     assert isinstance(app.screen, TextScreen)
@@ -50,11 +50,11 @@ async def mcp_tab(app, pilot):
     await pilot.pause()
     t = table(app, "mcp-table")
     row = [str(c) for c in t.get_row("ctx")]
-    assert row[:4] == ["ctx", "on", "on", "-"]                        # Antigravity can't take env var names
-    assert row[4].startswith("npx -y")
+    assert row[:2] == ["ctx", "on"]
+    assert row[2].startswith("npx -y")
     await pilot.press("space")
     await pilot.pause()
-    assert [str(c) for c in t.get_row("ctx")[1:4]] == ["off", "off", "-"]
+    assert [str(c) for c in t.get_row("ctx")[:2]] == ["ctx", "off"]
 
 
 def test_mcp_tab(world):

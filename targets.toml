@@ -4,97 +4,53 @@
 # agent's id everywhere else in the repo (agents/<id>/, builtins.toml, `agents:`
 # lists in roles, hooks.yaml and skills.lock).
 #
+# Claude Code is the only agent for now. Commit 7c586ab is the last one with [codex] and
+# [antigravity] sections and the code behind them (see "One agent for now" in README.md).
+#
 # Keys (paths start with ~ and use forward slashes on every OS):
 #   name           display name
 #   prefix         name prefix for skills in agents/<id>/ (`nak new skill --agent`), e.g. "cc-"
 #   cli            command that runs the agent (used by `nak test`, `nak run`, `nak doctor`)
 #   auth           command that reports sign-in without calling a model: exit 0 = signed in,
-#                  anything else = not (`nak agents`, the TUI's Agents tab, the live checks)
+#                  anything else = not (`nak agents`, the TUI's Launch tab, the live checks)
 #   skills         folder that receives one symlink per active skill
-#   agents         folder for roles (custom agents / subagents)
-#   agent_format   "md"   = generate <name>.md (YAML frontmatter + body) from roles/<name>.md
-#                  "toml" = generate <name>.toml from the role (nak/core/roles.py)
-#   role_tools     how an md role's tools are written: "csv" (tools: Read, Grep) or "list" (default)
-#   role_extra     extra frontmatter keys for md roles (Antigravity: subagent / mainAgent)
-#   hooks_format   how hooks/hooks.yaml is written into the `hooks` file (nak/core/hooks.py):
-#                    "settings-json" = "hooks": {Event: [{matcher, hooks}]} inside settings.json
-#                    "hooks-json"    = the same shape in its own hooks.json
-#                    "named-json"    = {"nak-<hook>": {Event: [...]}} (Antigravity)
-#   hook_events    neutral event -> "Event" or "Event|matcher"; events not listed aren't written
-#   hook_block     how a hook blocks: "exit2" (exit 2, reason on stderr) or "json-deny"
-#                  (stdout {"decision": "deny", "reason": ...})
-#   hook_trust     "review" = the agent runs new or changed hooks only after you trust them
-#   permissions    how permissions/<agent>.* is merged: "json" (keys into settings) or
-#                  "toml-block" (into nak's block in the settings file); missing = not merged
+#   agents         folder for generated roles (custom agents / subagents)
 #   settings       the agent's main settings file (`nak` merges only its own keys)
 #   hooks          file `nak` writes hook entries into
-#   mcp            where MCP servers go; "cli" = use the agent's own CLI, not a file
 #   instructions   global instructions file fed from instructions/global.md
-#   import         how instructions/global.md is pulled in:
-#                    a template with {path} = add that one line to the file
-#                    "copy"                 = write a generated copy (agent can't import)
-#   tools          neutral tool name -> the agent's tool name(s). A list means the
-#                  neutral tool needs all of them. An empty table means the agent
-#                  can't limit a role's tools (see tool_limits).
-#   junctions      false = the agent's skill discovery skips Windows directory junctions,
-#                  so where nak would make a junction it copies the skill instead
-#                  (default true)
-#   tool_limits    how a role's `tools:` is enforced: "allowlist" or "none"
-#   models         neutral model name -> value for the role's model field.
-#                  An empty table means roles always run on the session's model.
-#   builtins       how builtins.toml reaches the agent's built-in skills (nak/core/wants.py):
-#                    "skill-overrides" = settings.json skillOverrides / disableBundledSkills
-#                    "skills-config"   = config.toml [[skills.config]] / [skills.bundled], in nak's block
-#                  missing = no control; its builtins.toml section is ignored with a warning
+#   import         the line that pulls instructions/global.md in, with {path}
 #   project_skills where the agent reads project-scope skills, relative to a project folder
-#                  (`nak test` puts the skill there in a scratch project). Missing = nak test skips it
-#   session_add    how `nak run --profile` adds a skill for one session (nak/core/session.py):
-#                    "add-dir" = link it into <dir>/.claude/skills, pass --add-dir <dir>
-#                  missing = can't; nak run refuses a profile that would add one
-#   session_remove how `nak run --profile` hides a linked skill for one session:
-#                    "skill-overrides" = --settings <file> with {"skillOverrides": {name: "off"}}
-#                    "skills-config"   = -c 'skills.config=[{name="<name>",enabled=false}]'
-#                  missing = can't; nak run refuses a profile that would drop one
-#   plugins        which plugin CLI plugins.toml drives: "claude-cli", "codex-cli", "agy-cli"
-#                  (nak/core/plugins.py); missing = plugins.toml section ignored
-#   session_mcp    how `nak run` adds a .toml profile's `mcp` servers for one session:
-#                    "mcp-config"   = --mcp-config <session folder>/mcp.json (Claude Code)
-#                    "config-flags" = -c mcp_servers.<name>.<key>=... (Codex)
-#                  missing = can't; nak run refuses a profile with mcp
-#   prompt_flag    how the CLI takes an opening prompt for an interactive session (`nak author`):
-#                  missing = as the last argument (claude "...", codex "..."); else this flag before it
-#   session_contents how nak asks the agent what a session would have (nak/core/contents.py):
-#                    "init-event"   = the init event of claude -p, stopped before any model call
-#                    "prompt-input" = codex debug prompt-input, and codex mcp list
-#                  missing = the agent can't say; only the profile's skills are shown
-#   session_tools  how `nak run` gives a session only a .toml profile's `tools`:
-#                    "tools-flag" = --tools <names> (plus session_tools_always, e.g. Skill)
-#                  missing = can't; nak run refuses a profile with tools
+#                  (`nak test` puts the skill there in a scratch project)
+#   tools          neutral tool name -> the agent's tool name(s). A list means the
+#                  neutral tool needs all of them.
+#   models         neutral model name -> value for the role's model field
+#   hook_events    neutral event -> "Event" or "Event|matcher"; events not listed aren't written
+#   session_tools_always  tools a session keeps even when its profile lists `tools`
+#
+# How nak does each thing for this agent. Each key names a shape nak knows; a new agent that
+# needs another shape adds a value to MECHANISMS in nak/core/state.py and its code in the module:
+#   agent_format     "md"              roles as <name>.md, YAML frontmatter + body (roles.py)
+#   hooks_format     "settings-json"   "hooks": {Event: [{matcher, hooks}]} in `hooks` (hooks.py)
+#   permissions      "json"            permissions/<agent>.json merged into `settings` (wants.py)
+#   builtins         "skill-overrides" settings.json skillOverrides / disableBundledSkills (wants.py)
+#   mcp              "cli"             MCP servers through the agent's own CLI, not a file (mcp.py)
+#   plugins          "claude-cli"      plugins.toml through `claude plugin` (plugins.py)
+#   session_add      "add-dir"         add a skill to one session: link it into <dir>/.claude/skills,
+#                                      pass --add-dir <dir> (session.py)
+#   session_remove   "skill-overrides" hide a linked skill: --settings <file> with skillOverrides "off"
+#   session_tools    "tools-flag"      a profile's `tools`: --tools <names>
+#   session_mcp      "mcp-config"      a profile's `mcp`: --mcp-config <dir>/mcp.json (mcp.py)
+#   session_contents "init-event"      what a session has: the init event of `claude -p`, stopped
+#                                      before any model call (contents.py)
 #
 # Neutral tool names: read, grep, glob, edit, write, shell, web
 # Neutral model names: fast, strong, inherit
 #
-# Sources checked 2026-12-12 against Claude Code 2.1.316, Codex CLI 0.153.4 and
-# Antigravity CLI 1.5.27. Agents move folders on upgrades; `nak doctor` re-checks.
-#
-# Verification status:
-#   claude, antigravity (2026-12-12): skills, agents, instructions + import, every tool name and
-#     the model names were tested live in the real global folders.
-#   codex (2026-12-13, 0.153.4): tested live with CODEX_HOME pointed at a scratch folder and
-#     project-scope .agents/skills: skills (copy and junction), agents/*.toml (spawned by
-#     agent_type, model applied, sandbox inherited from the parent), AGENTS.md (added on top
-#     of the built-in prompt; no @ import), models (both valid; strong is the default).
-#     ~/.agents/skills always resolves to the real profile (HOME/USERPROFILE are ignored).
-#     hooks.json is read and parsed, but no hook fired yet. `codex mcp add` writes
-#     [mcp_servers.<name>] to config.toml.
-#   junctions (2026-12-13): Claude Code and Codex discover skills through a junction;
-#     Antigravity's discovery skips them (see `junctions` below).
-#   hooks (2026-12-14): a PreToolUse hook blocked a shell command live in all three (Claude Code
-#     settings.json, Codex hooks.json with its trust bypassed, Antigravity project .agents/hooks.json).
-#     Codex runs hooks only after they're trusted in /hooks (that's why none fired in phase 1).
-#   mcp (2026-12-14): kit-echo reached live: Claude Code via `claude mcp add-json --scope user` and
-#     --mcp-config, Codex via [mcp_servers] and -c (its tools need default_tools_approval_mode =
-#     "approve" in exec), Antigravity via mcp_config.json (project .agents/mcp_config.json in tests).
+# Agents move folders on upgrades; `nak doctor` re-checks. Tested live with Claude Code 2.1.316:
+#   2026-12-12  skills, agents, instructions + import, every tool name and the model names
+#   2026-12-13  skills found through a Windows directory junction
+#   2026-12-14  a PreToolUse hook blocked a shell command; kit-echo reached through
+#               `claude mcp add-json --scope user` and through --mcp-config
 
 [claude]
 name         = "Claude Code"
@@ -103,84 +59,24 @@ cli          = "claude"
 auth         = "claude auth status --text"    # exit 1 + "Not logged in" when signed out
 skills       = "~/.claude/skills"
 agents       = "~/.claude/agents"
-agent_format = "md"
 settings     = "~/.claude/settings.json"
 hooks        = "~/.claude/settings.json"
-mcp          = "cli"                          # `claude mcp add-json --scope user`; ~/.claude.json is a busy state file
 instructions = "~/.claude/CLAUDE.md"
 import       = "@{path}"
-tool_limits  = "allowlist"
+project_skills = ".claude/skills"
 tools        = { read = "Read", grep = "Grep", glob = "Glob", edit = "Edit", write = "Write", shell = ["Bash", "PowerShell"], web = ["WebFetch", "WebSearch"] }   # PowerShell: Claude Code on Windows
 models       = { fast = "haiku", strong = "opus", inherit = "inherit" }
-role_tools   = "csv"
-hooks_format = "settings-json"
 hook_events  = { before-shell = "PreToolUse|Bash|PowerShell", after-edit = "PostToolUse|Edit|MultiEdit|Write", session-start = "SessionStart", stop = "Stop", skill-loaded = "PreToolUse|Skill" }
-hook_block   = "exit2"
-permissions  = "json"
-project_skills = ".claude/skills"
-builtins       = "skill-overrides"            # checked live 2026-12-14: "off" drops it from the session's skills
-session_add    = "add-dir"                    # checked live 2026-12-14 (Claude Code 2.1.316)
-session_remove = "skill-overrides"
-session_tools  = "tools-flag"
-session_mcp    = "mcp-config"
-session_contents = "init-event"               # checked live 2026-12-29 (Claude Code 2.1.358)
-plugins        = "claude-cli"
 session_tools_always = ["Skill"]              # so the session can still load skills
 
-[codex]
-name         = "Codex"
-prefix       = "cx-"
-cli          = "codex"
-auth         = "codex login status"           # "Logged in using ChatGPT" / "Not logged in" (exit 1)
-skills       = "~/.agents/skills"             # always the real user profile's .agents/skills; $CODEX_HOME/skills is also read
-agents       = "~/.codex/agents"
-agent_format = "toml"                         # name, description, developer_instructions (= role body), model
-settings     = "~/.codex/config.toml"
-hooks        = "~/.codex/hooks.json"          # parsed (errors reported); hooks firing not yet confirmed
-mcp          = "~/.codex/config.toml"         # [mcp_servers.<name>]
-instructions = "~/.codex/AGENTS.md"
-import       = "copy"                         # Codex AGENTS.md has no import syntax
-tool_limits  = "none"                         # a role can set model and instructions only; the sandbox is inherited from the parent session
-tools        = {}
-models       = { fast = "gpt-5.6-luna", strong = "gpt-6-astra", inherit = "" }   # "" = omit the model key
-hooks_format = "hooks-json"
-hook_events  = { before-shell = "PreToolUse|^Bash$", after-edit = "PostToolUse|^apply_patch$", session-start = "SessionStart", stop = "Stop" }
-hook_block   = "exit2"
-hook_trust   = "review"                       # new hooks run only once trusted in /hooks
-permissions  = "toml-block"
-project_skills = ".agents/skills"
-builtins       = "skills-config"              # checked live 2026-12-14 (0.153.4): by name, in the user config.toml
-session_mcp    = "config-flags"
-session_contents = "prompt-input"
-plugins        = "codex-cli"
-session_remove = "skills-config"              # checked live 2026-12-14; adding would need a second CODEX_HOME
-
-[antigravity]
-name         = "Antigravity"
-prefix       = "ag-"
-cli          = "agy"
-prompt_flag  = "--prompt-interactive"            # agy -i: run a first prompt, then stay interactive
-auth         = "agy login --status"           # "Signed in as <email> (Google OAuth)"; exit 1 when signed out
-skills       = "~/.gemini/config/skills"      # shared by the Antigravity app, IDE and CLI
-agents       = "~/.gemini/config/agents"
-agent_format = "md"                           # frontmatter also needs `subagent: true` and `mainAgent: false`
-junctions    = false                          # skill discovery skips junctions (tested 2026-12-13, CLI 1.5.27)
-settings     = "~/.gemini/config/config.json"
-hooks        = "~/.gemini/config/hooks.json"
-mcp          = "~/.gemini/config/mcp_config.json"
-instructions = "~/.gemini/GEMINI.md"
-import       = "@[global]({path})"            # rule files expand @[label](path) includes
-tool_limits  = "allowlist"                    # omitting `tools` gives only a small read-only default set
-tools        = { read = "read_file", grep = "read_file", glob = "read_file", edit = "edit_file", write = "write_file", shell = ["run_command", "manage_task"], web = "search_web" }
-models       = {}                             # agent frontmatter has no model field
-role_tools   = "list"
-role_extra   = { subagent = true, mainAgent = false }
-hooks_format = "named-json"
-hook_events  = { before-shell = "PreToolUse|run_command", after-edit = "PostToolUse|write_to_file|replace_file_content|multi_replace_file_content", session-start = "SessionStart", stop = "Stop" }
-hook_block   = "json-deny"
-plugins      = "agy-cli"                      # installs into ~/.gemini/config/plugins/
-# no permissions key: where its permission settings live isn't documented for the CLI
-# no builtins: its built-in skills (~/.gemini/antigravity-cli/builtin/skills) are mounted by
-# name and have no setting to turn them off (1.5.30)
-project_skills = ".agents/skills"             # project scope reads .agents/skills (needs a copy, not a junction)
-# no session_add / session_remove: no documented setting for skills (1.5.30), so nak run refuses
+agent_format     = "md"
+hooks_format     = "settings-json"
+permissions      = "json"
+builtins         = "skill-overrides"          # checked live 2026-12-14: "off" drops it from the session's skills
+mcp              = "cli"                      # `claude mcp add-json --scope user`; ~/.claude.json is a busy state file
+plugins          = "claude-cli"
+session_add      = "add-dir"                  # checked live 2026-12-14 (Claude Code 2.1.316)
+session_remove   = "skill-overrides"
+session_tools    = "tools-flag"
+session_mcp      = "mcp-config"
+session_contents = "init-event"               # checked live 2026-12-29 (Claude Code 2.1.358)

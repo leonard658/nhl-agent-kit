@@ -1,13 +1,14 @@
-"""The nak TUI: Launch, Agents, Skills, Roles, Hooks, MCP, Plugins, Built-ins, Profiles,
+"""The nak TUI: Launch, Skills, Roles, Hooks, MCP, Plugins, Built-ins, Profiles,
 Updates, Deprecated, History and Context tabs on nak.core.ops.
 
-Kept plain on purpose (stock widgets, default theme). It opens on Launch: pick an agent and
-a profile, Start. A profile is the only thing that decides which skills are on, so space on
+Kept plain on purpose (stock widgets, default theme). It opens on Launch: pick a profile,
+Start. Any profile starts without applying it. There is one agent (the first in targets.toml),
+so nothing here asks which. A profile is the only thing that decides which skills are on, so space on
 the Skills tab edits this machine's profile file. Hook and MCP toggles edit hooks.yaml /
 mcp.yaml. Nothing reaches an agent's folder until `a` shows the plan and `y` applies it
 (ops.apply_shown); the line at the bottom says when something is waiting. It refreshes when
 ops.fingerprint() changes. `n` scaffolds a new skill, hook or MCP server, or hands the
-terminal to an agent to write it (nak author); `p` / `P` / `f` patch and fork a downloaded
+terminal to the agent to write it (nak author); `p` / `P` / `f` patch and fork a downloaded
 skill. Roles, Plugins and Built-ins are read-only views; Updates takes a new vendor version
 after its diff, audit and tests; Deprecated restores (`d` on Skills deprecates). Nothing here
 deletes a skill.
@@ -32,17 +33,14 @@ POLL_SECONDS = 2.0
 
 
 def plan_lines(plan) -> list[str]:
-    """A plan as short lines: + link, - link, ~ update, ! conflict, one per skill and action."""
-    groups: dict[tuple[str, str], list[str]] = {}
-    for s in plan.steps:
-        groups.setdefault((s.action, s.name), []).extend(s.agents)
+    """A plan as short lines: + link, - link, ~ update, ! conflict, one per step."""
     sign = {"create": "+ link  ", "remove": "- link  ", "update": "~ update", "conflict": "! skip  "}
-    out = [f"{sign.get(a, a)} {name} → {', '.join(agents)}" for (a, name), agents in groups.items()]
+    out = [f"{sign[s.action]} {s.name}" for s in plan.steps]
     for f in plan.files:
         if f.kind != "nak":
-            out.append(f"~ file    {f.path.name} → {', '.join(f.agents)} (restart: new sessions)")
+            out.append(f"~ file    {f.path.name} (new sessions read it)")
     out += [f"! skip    {c.path.name}: {c.message}" for c in plan.file_conflicts]
-    out += [f"{'+' if c.action == 'add' else '-' if c.action == 'remove' else '~'} {c.kind:<7} {c.name} → {c.agent}"
+    out += [f"{'+' if c.action == 'add' else '-' if c.action == 'remove' else '~'} {c.kind:<7} {c.name}"
             for c in plan.commands]
     out += [f"! skip    {c.kind} {c.name}: {c.message}" for c in plan.cmd_conflicts]
     return out
@@ -138,9 +136,9 @@ class NewScreen(ModalScreen[dict | None]):
     or Draft with agent (nak author). Returns {"how", "kind", "name", ...} or None."""
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
-    def __init__(self, kind: str = "skill", agents: list[str] | None = None):
+    def __init__(self, kind: str = "skill"):
         super().__init__()
-        self._kind, self._agents = kind, agents or ["claude"]
+        self._kind = kind
 
     def compose(self) -> ComposeResult:
         from nak.core.hooks import EVENTS
@@ -153,8 +151,6 @@ class NewScreen(ModalScreen[dict | None]):
             yield Label("hook event")
             yield Select([(e, e) for e in EVENTS], value=EVENTS[0], allow_blank=False, id="new-event")
             yield Input(placeholder="MCP server: https://... URL, or the command with its arguments", id="new-server")
-            yield Label("agent to draft with")
-            yield Select([(a, a) for a in self._agents], value=self._agents[0], allow_blank=False, id="new-agent")
             with Horizontal(classes="buttons"):
                 yield Button("Scaffold", id="new-scaffold", variant="primary")
                 yield Button("Draft with agent", id="new-draft")
@@ -165,7 +161,7 @@ class NewScreen(ModalScreen[dict | None]):
             return self.query_one(q).value
         return {"kind": get("#new-kind"), "name": get("#new-name").strip(), "about": get("#new-about").strip(),
                 "group": get("#new-group").strip(),
-                "event": get("#new-event"), "server": get("#new-server").strip(), "agent": get("#new-agent")}
+                "event": get("#new-event"), "server": get("#new-server").strip()}
 
     @on(Button.Pressed, "#new-scaffold")
     def _scaffold(self):
@@ -202,7 +198,7 @@ class HistoryTable(DataTable):
 
 
 class RolesTable(DataTable):
-    BINDINGS = [Binding("enter", "app.show_role", "Show role and what each agent gets")]
+    BINDINGS = [Binding("enter", "app.show_role", "Show role and what nak writes")]
 
 
 class PluginsTable(DataTable):
@@ -254,10 +250,11 @@ class NakApp(App):
         self.hand_over = self.suspend          # tests replace it (headless can't suspend)
         self.last_launch: dict | None = None
         self.search_opens = False              # / is opening the Skills tab
-        self.agent_states: dict[str, str] = {} # agent -> installed / signed in, once checked
-        self.setup: dict | None = None         # what the chosen agent needs first (ops.launch_setup)
-        self.contents_for: tuple | None = None # (agent, profile, fingerprint) the Launch list is for
-        self.launch_ready = False              # the Launch choices were filled once
+        self.agent = None                      # the agent's id in targets.toml, and its display name
+        self.agent_name = "The agent"
+        self.agent_state: str | None = None    # signed in, signed out, not installed, unknown; None: not checked yet
+        self.contents_for: tuple | None = None # (profile, fingerprint) the Launch list is for
+        self.launch_ready = False              # the Launch choice was filled once
         self.outdated_rows: list[dict] | None = None   # None: not checked yet (it fetches upstream)
         self.update_tests = False              # run nak test on an update's new version (starts real agents)
 
@@ -269,16 +266,11 @@ class NakApp(App):
             with TabPane("Launch", id="launch"):
                 with Horizontal():
                     with Vertical(id="launch-left"):
-                        agents, profiles = self._launch_options()
-                        yield Label("Agent")
-                        yield Select([(x, x) for x in agents], id="launch-agent", allow_blank=not agents)
                         yield Label("Profile")
-                        yield Select([(x, x) for x in profiles], id="launch-profile", allow_blank=not profiles)
+                        yield Select([], id="launch-profile")
                         yield Static("", id="launch-info", markup=False)
                         yield Button("Start", id="launch-start", variant="primary")
                     yield TextArea("", read_only=True, id="launch-contents")
-            with TabPane("Agents", id="agents"):
-                yield DataTable(id="agents-table", cursor_type="row")
             with TabPane("Skills", id="skills"):
                 yield Input(placeholder="/ to search skills", id="filter")
                 yield SkillsTable(id="skills-table", cursor_type="cell")
@@ -307,17 +299,16 @@ class NakApp(App):
         yield Footer()
 
     def on_mount(self):
-        self.query_one("#agents-table", DataTable).add_columns("agent", "status", "linked / active", "skills folder")
         self.query_one("#profiles-table", DataTable).add_columns("", "profile", "skills")
         self.query_one("#history-table", DataTable).add_columns("when", "status", "linked", "removed", "")
-        self.query_one("#context-table", DataTable).add_columns("agent", "kind", "name", "from")
-        self.query_one("#roles-table", DataTable).add_columns("role", "agents", "tools", "model", "skills", "status")
-        self.query_one("#plugins-table", DataTable).add_columns("agent", "kind", "name", "status")
-        self.query_one("#builtins-table", DataTable).add_columns("agent", "skill", "setting", "status")
+        self.query_one("#context-table", DataTable).add_columns("kind", "name", "from")
+        self.query_one("#roles-table", DataTable).add_columns("role", "tools", "model", "skills", "status")
+        self.query_one("#plugins-table", DataTable).add_columns("kind", "name", "status")
+        self.query_one("#builtins-table", DataTable).add_columns("skill", "setting", "status")
         self.query_one("#updates-table", DataTable).add_columns("skill", "status", "pinned", "upstream", "detail")
         self.query_one("#deprecated-table", DataTable).add_columns("skill", "date", "replaced by", "reason")
         self.reload()
-        self.load_agents()
+        self.load_agent()
         if self.poll:
             self.set_interval(self.poll, self.check_changes)
 
@@ -364,6 +355,8 @@ class NakApp(App):
         except CoreError as e:
             self.fail(e)
             return
+        self.agent, a = next(iter(self.state.agents.items()))
+        self.agent_name = a.name
         self.refresh_plan()
         self.fill_skills()
         self.fill_profiles()
@@ -377,7 +370,7 @@ class NakApp(App):
         self.fill_launch_choices()
 
     def fill_context(self):
-        """What each agent gets: the kit's skills, roles, hooks, instructions and built-in
+        """What every session gets: the kit's skills, roles, hooks, instructions and built-in
         settings, and the current project's own items (read-only)."""
         t = self.query_one("#context-table", DataTable)
         t.clear()
@@ -387,7 +380,7 @@ class NakApp(App):
             self.fail(e)
             return
         for r in rows:
-            t.add_row(r["agent"], r["kind"], r["name"], r["source"])
+            t.add_row(r["kind"], r["name"], r["source"])
 
     def refresh_plan(self):
         """One line: what's waiting. `a` shows the whole plan."""
@@ -402,7 +395,7 @@ class NakApp(App):
         if p.errors:
             line.update(f"Can't apply: {p.errors[0].message}" + (" (a shows all)" if len(p.errors) > 1 else ""))
         elif n:
-            line.update(f"{n} change{'s' if n != 1 else ''} not applied to your agents: a reviews")
+            line.update(f"{n} change{'s' if n != 1 else ''} not applied to {self.agent_name}: a reviews")
         else:
             line.update("Everything is applied" + (" (a shows what was skipped)" if plan_lines(p) else ""))
 
@@ -412,16 +405,14 @@ class NakApp(App):
         t.clear(columns=True)
         st = self.state
         for label, key in (("skill", "skill"), ("group", "group"), (f"in {st.profile}", "on"),
-                           ("agents", "agents"), ("description", "description")):
+                           ("description", "description")):
             t.add_column(label, key=key)
-        on = {s.name for skills in st.active.values() for s in skills}
+        on = {s.name for s in st.active[self.agent]}
         for name in sorted(st.skills):
             s = st.skills[name]
             if self.filter and self.filter.lower() not in f"{name} {s.group or ''} {s.description}".lower():
                 continue
-            agents = [a for a in st.agents if s.available_to(a)]
-            t.add_row(name, s.group or "", "on" if name in on else "off",
-                      "all" if len(agents) == len(st.agents) else ", ".join(agents), s.description[:60], key=name)
+            t.add_row(name, s.group or "", "on" if name in on else "off", s.description[:60], key=name)
         if t.row_count:
             t.cursor_coordinate = (min(row.row, t.row_count - 1), row.column)
 
@@ -438,26 +429,21 @@ class NakApp(App):
             t.add_row(r["when"], r["status"], "; ".join(r["linked"]) or "-", "; ".join(r["removed"]) or "-",
                       "undo next" if r["undo_next"] else "", key=r["id"])
 
-    @work(thread=True, exclusive=True, group="agents")
-    def load_agents(self):
-        """Sign-in checks run each agent's auth command, so they run off the UI thread."""
+    @work(thread=True, exclusive=True, group="agent")
+    def load_agent(self):
+        """The sign-in check runs the agent's auth command, so it runs off the UI thread."""
         try:
             rows = ops.agents()["agents"]
         except CoreError as e:
             self.from_worker(self.fail, e)
             return
-        self.from_worker(self._fill_agents, rows)
+        self.from_worker(self._got_agent, rows)
 
-    def _fill_agents(self, rows):
-        self.agent_states = {r["id"]: r["state"] for r in rows}
-        t = self.main("#agents-table", DataTable)
-        t.clear()
-        for r in rows:
-            t.add_row(r["name"], r["state"], f"{r['linked']} / {r['active']}", r["skills_folder"], key=r["id"])
-        if self.setup:
-            self.check_launch()                             # its checklist shows the sign-in state
+    def _got_agent(self, rows):
+        self.agent_state = next((r["state"] for r in rows if r["id"] == self.agent), None)
+        self.check_launch()
 
-    FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
+    FOCUS = {"skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
              "profiles": "#profiles-table", "roles": "#roles-table", "plugins": "#plugins-table",
              "builtins": "#builtins-table", "updates": "#updates-table", "deprecated": "#deprecated-table",
              "history": "#history-table", "context": "#context-table", "launch": "#launch-start"}
@@ -469,8 +455,8 @@ class NakApp(App):
         target = self.FOCUS.get(event.pane.id)
         if event.pane.id == "skills" and self.search_opens:
             target, self.search_opens = "#filter", False
-        if target:
-            self.query_one(target).focus()
+        for w in self.query(target) if target else ():      # none left if the app is closing
+            w.focus()
         if event.pane.id == "updates" and self.outdated_rows is None:
             self.load_outdated()
 
@@ -493,10 +479,8 @@ class NakApp(App):
             self.fail(e)
         rows = []
         for r in self.roles:
-            per = r["per_agent"]
-            statuses = sorted({p["status"] for p in per})
-            rows.append((r["name"], ", ".join(p["agent"] for p in per),
-                         ", ".join(r["tools"]) if r["tools"] is not None else "all",
+            statuses = [p["status"] for p in r["per_agent"]]
+            rows.append((r["name"], ", ".join(r["tools"]) if r["tools"] is not None else "all",
                          r["model"] or "-", ", ".join(r["skills"]) or "-", ", ".join(statuses) or "-"))
         self._fill("#roles-table", rows, [r["name"] for r in self.roles])
 
@@ -510,12 +494,8 @@ class NakApp(App):
             return
         lines = [f"--- {r['path']}", r["source"].rstrip("\n"), ""]
         for p in r["per_agent"]:
-            limit = ("tools enforced" if p["enforced"] else
-                     "tools NOT enforced (runs with the session's tools)" if r["tools"] is not None else "every tool")
-            lines.append(f"--- {p['agent']}: {p['status']}; {limit}" + (f" -> {p['file']}" if p["file"] else ""))
-            lines += [f"note: {n}" for n in p["notes"]]
-            if p["text"]:
-                lines.append(p["text"].rstrip("\n"))
+            limit = "only the tools below" if r["tools"] is not None else "every tool"
+            lines += [f"--- {p['status']}; {limit} -> {p['file']}", p["text"].rstrip("\n")]
             lines.append("")
         self.push_screen(TextScreen(f"role {name}", "\n".join(lines)))
 
@@ -525,23 +505,22 @@ class NakApp(App):
         except CoreError as e:
             self.plugin_rows = []
             self.fail(e)
-        self._fill("#plugins-table", [(r["agent"], r["kind"], r["name"], r["status"]) for r in self.plugin_rows],
-                   [f"{r['agent']}|{r['kind']}|{r['name']}" for r in self.plugin_rows])
+        self._fill("#plugins-table", [(r["kind"], r["name"], r["status"]) for r in self.plugin_rows],
+                   [f"{r['kind']}|{r['name']}" for r in self.plugin_rows])
 
     def action_show_plugin(self):
         t = self.query_one("#plugins-table", DataTable)
         if not t.row_count:
             return
         key = t.coordinate_to_cell_key(t.cursor_coordinate)[0].value
-        r = next((x for x in self.plugin_rows if f"{x['agent']}|{x['kind']}|{x['name']}" == key), None)
+        r = next((x for x in self.plugin_rows if f"{x['kind']}|{x['name']}" == key), None)
         if r is None:
             return
         why = {"installed": "installed; nothing to do",
                "pending": "declared in plugins.toml, not installed yet: the plan installs it, a applies",
-               "unknown": "can't read what this agent has installed (is its CLI on PATH?)",
-               "blocked": "its CLI always writes the real home, so nak won't run it here",
+               "unknown": "can't read what's installed",
                "extra": "installed but not in plugins.toml; nak leaves it alone"}[r["status"]]
-        text = "\n".join([f"{r['agent']} {r['kind']} {r['name']}: {why}", "",
+        text = "\n".join([f"{r['kind']} {r['name']}: {why}", "",
                           "add:", *(r["add"] or ["-"]), "", "remove (nak undo):", *(r["remove"] or ["-"])])
         self.push_screen(TextScreen(f"{r['kind']} {r['name']}", text))
 
@@ -551,9 +530,7 @@ class NakApp(App):
         except CoreError as e:
             self.fail(e)
             return
-        rows = [(r["agent"], r["skill"], r["setting"], r["status"]) for r in d["builtins"]]
-        rows += [(a, "-", "-", "not supported (no builtins key in targets.toml)") for a in d["unsupported"]]
-        self._fill("#builtins-table", rows)
+        self._fill("#builtins-table", [(r["skill"], r["setting"], r["status"]) for r in d["builtins"]])
 
     # ---- updates
 
@@ -587,7 +564,7 @@ class NakApp(App):
     def action_toggle_update_tests(self):
         self.update_tests = not self.update_tests
         self.say(f"Update checks {'run' if self.update_tests else 'skip'} nak test on the new version"
-                 + (" (starts each signed-in agent)." if self.update_tests else "."))
+                 + (f" (starts {self.agent_name})." if self.update_tests else "."))
 
     def action_update_skill(self):
         r = self._update_row()
@@ -727,7 +704,7 @@ class NakApp(App):
         name, _ = self._cell()
         if name is None:
             return
-        on = not any(s.name == name for skills in self.state.active.values() for s in skills)
+        on = not any(s.name == name for s in self.state.active[self.agent])
         try:
             d = ops.set_in_profile(name, on)
         except CoreError as e:
@@ -768,13 +745,10 @@ class NakApp(App):
                 self.reload()
                 return
             n = len(rec.get("steps", []))
-            was = self.setup
             self.reload()
-            self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it)."
-                     + (f" {was['agent']} is ready: Start." if was and not self.setup else ""))
-            self.load_agents()
+            self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it).")
         n = plan.count
-        self.push_screen(ConfirmScreen(f"{n} change{'s' if n != 1 else ''} to your agents' folders",
+        self.push_screen(ConfirmScreen(f"{n} change{'s' if n != 1 else ''} to {self.agent_name}'s own files",
                                        "\n".join(lines), "Apply?"), done)
 
     def action_show_skill(self):
@@ -806,7 +780,7 @@ class NakApp(App):
     def action_refresh(self):
         self.contents_for = None
         self.reload()
-        self.load_agents()
+        self.load_agent()
         self.say("Refreshed.")
         if self.query_one(TabbedContent).active == "updates":
             self.load_outdated()
@@ -827,12 +801,10 @@ class NakApp(App):
                 self.fail(e)
                 continue
             t.add_column("hook" if kind == "hook" else "server", key="name")
-            for a in self.state.agents:
-                t.add_column(a, key=a)
+            t.add_column("on", key="on")
             t.add_column("event" if kind == "hook" else "runs", key="what")
             for r in rows:
-                t.add_row(r["name"], *[r["agents"][a] for a in self.state.agents],
-                          r["event"] if kind == "hook" else r["how"][:60], key=r["name"])
+                t.add_row(r["name"], r["agents"][self.agent], r["event"] if kind == "hook" else r["how"][:60], key=r["name"])
             if t.row_count:
                 t.cursor_coordinate = (min(row.row, t.row_count - 1), 0)
 
@@ -882,13 +854,13 @@ class NakApp(App):
     def action_new(self):
         tab = self.query_one(TabbedContent).active
         kind = {"hooks": "hook", "mcp": "mcp"}.get(tab, "skill")
-        self.push_screen(NewScreen(kind, list(self.state.agents)), self._new_done)
+        self.push_screen(NewScreen(kind), self._new_done)
 
     def _new_done(self, v: dict | None):
         if not v:
             return
         if v["how"] == "draft":
-            self.hand_to_agent(v["kind"], v["name"] or None, v["agent"], v["about"] or None)
+            self.hand_to_agent(v["kind"], v["name"] or None, v["about"] or None)
             return
         if not v["name"]:
             self.say("A name is needed to scaffold.")
@@ -900,7 +872,7 @@ class NakApp(App):
             elif v["kind"] == "hook":
                 d = ops.new_hook(v["name"], v["event"], about=v["about"] or None)
                 msg = (f"Created {d['script']} (off). Write the check, try it with nak hook {d['name']} "
-                       f"--agent claude --event {d['event']} --sample, then space on the Hooks tab turns it on.")
+                       f"--agent {self.agent} --event {d['event']} --sample, then space on the Hooks tab turns it on.")
             else:
                 d = ops.new_mcp(v["name"], about=v["about"] or None, **self._server(v["server"]))
                 msg = f"Added {d['name']} to mcp.yaml. a reviews and applies it."
@@ -920,17 +892,17 @@ class NakApp(App):
         parts = shlex.split(text)
         return {"command": parts[0], "args": parts[1:]}
 
-    def hand_to_agent(self, topic: str, name: str | None, agent: str, brief: str | None = None):
+    def hand_to_agent(self, topic: str, name: str | None, brief: str | None = None):
         """nak author: the agent gets this terminal; the TUI comes back when it exits."""
         try:
-            ops.author(topic, name, agent, brief, dry_run=True)        # refuse before suspending
+            ops.author(topic, name, self.agent, brief, dry_run=True)        # refuse before suspending
             with self.hand_over():
-                out = ops.author(topic, name, agent, brief)
+                out = ops.author(topic, name, self.agent, brief)
         except CoreError as e:
             self.fail(e)
             return
         self.last_launch = out
-        self.say(f"{agent} exited with code {out['exit_code']}.")
+        self.say(f"{self.agent_name} exited with code {out['exit_code']}.")
         self.reload()
 
     # ---- patch and fork (downloaded skills)
@@ -951,7 +923,7 @@ class NakApp(App):
 
         def picked(how):
             if how == "agent":
-                self.hand_to_agent("patch", name, "claude")
+                self.hand_to_agent("patch", name)
             elif how == "self":
                 try:
                     d = ops.patch_start(name)
@@ -960,7 +932,7 @@ class NakApp(App):
                     return
                 self.say(f"Edit {name} in {d['path']}, then P here saves it (diff and audit first).")
         self.push_screen(ChoiceScreen(f"Patch {name}: small edits kept across upstream updates.",
-                                      [("self", "I'll edit the copy"), ("agent", "Edit with agent (claude)")]), picked)
+                                      [("self", "I'll edit the copy"), ("agent", f"Edit with {self.agent_name}")]), picked)
 
     @staticmethod
     def _findings_text(findings) -> list[str]:
@@ -1079,115 +1051,59 @@ class NakApp(App):
             return
         self.say(f"Undid the apply from {rec['id']}.")
         self.reload()
-        self.load_agents()
 
     # ---- launch
 
-    def _launch_options(self) -> tuple[list[str], list[str]]:
-        try:
-            return list(ops.load().agents), [p["name"] for p in ops.profiles()["profiles"]]
-        except CoreError:
-            return [], []
-
     def fill_launch_choices(self):
-        agent_sel = self.query_one("#launch-agent", Select)
-        prof_sel = self.query_one("#launch-profile", Select)
-        agents, profiles = self._launch_options()
-        if not agents or not profiles:
+        sel = self.query_one("#launch-profile", Select)
+        profiles = [p["name"] for p in ops.profiles()["profiles"]]
+        if not profiles:
             return
-        a, p = agent_sel.value, prof_sel.value
+        p = sel.value
         if not self.launch_ready:                           # first fill: what was started last time
-            last = ops.last_launch()
-            a, p = last.get("agent"), last.get("profile")
+            p = ops.last_launch().get("profile")
             self.launch_ready = True
         with self.prevent(Select.Changed):
-            agent_sel.set_options([(x, x) for x in agents])
-            prof_sel.set_options([(x, x) for x in profiles])
-            agent_sel.value = a if a in agents else agents[0]
-            prof_sel.value = p if p in profiles else (self.state.profile if self.state.profile in profiles else profiles[0])
+            sel.set_options([(x, x) for x in profiles])
+            sel.value = p if p in profiles else (self.state.profile if self.state.profile in profiles else profiles[0])
         self.check_launch()
 
     def check_launch(self) -> dict | None:
         """Dry run: say what the session gets, or grey out Start with the reason."""
-        info = self.query_one("#launch-info", Static)
-        start = self.query_one("#launch-start", Button)
-        agent, profile = self.query_one("#launch-agent", Select).value, self.query_one("#launch-profile", Select).value
+        info, start = self.main("#launch-info", Static), self.main("#launch-start", Button)
+        contents = self.main("#launch-contents", TextArea)
+        profile = self.main("#launch-profile", Select).value
         try:
-            d = ops.run(agent, profile, dry_run=True)
+            if not isinstance(profile, str):
+                raise CoreError("no_profile", "there are no profiles in profiles/")
+            d = ops.run(self.agent, profile, dry_run=True)
+            if self.agent_state == "not installed":
+                raise CoreError("not_installed", f"{self.agent_name} isn't installed, or `{d['command'][0]}` isn't on PATH. "
+                                                 "Install it, then press r here.")
         except CoreError as e:
             self.contents_for = None
-            self._show_setup(agent, profile, e)
+            start.disabled = True
+            info.update(f"Can't start: {e.message}")
+            contents.text = ""
             return None
-        self.setup = None
-        start.label, start.disabled = "Start", False
+        start.disabled = False
         skills = sorted(d["add"] + d["keep"])
-        info.update("\n".join([f"Skills from {profile}: {', '.join(skills) or 'none'}",
-                               *(f"Warning: {w}" for w in d["warnings"])]))
-        key = (agent, profile, self.fp)
+        lines = [f"Skills from {profile}: {', '.join(skills) or 'none'}", *(f"Warning: {w}" for w in d["warnings"])]
+        if self.agent_state == "signed out":
+            lines.append(f"{self.agent_name} is signed out; it asks you to sign in when it starts.")
+        info.update("\n".join(lines))
+        key = (profile, self.fp)
         if key != self.contents_for:
             self.contents_for = key
-            self.query_one("#launch-contents", TextArea).text = f"Asking {agent} what this session would have…"
+            contents.text = f"Asking {self.agent_name} what this session would have…"
             self.load_contents(key)
         return d
-
-    def _show_setup(self, agent: str, profile: str, error: CoreError):
-        """The agent can't start with this profile yet: a checklist, and Start becomes Set up."""
-        info, start = self.query_one("#launch-info", Static), self.query_one("#launch-start", Button)
-        text = self.query_one("#launch-contents", TextArea)
-        try:
-            d = ops.launch_setup(agent, profile)
-        except CoreError:                                   # a broken profile: the first error says it
-            d = None
-        self.setup = d if d and d["fixable"] else None
-        start.label, start.disabled = ("Set up" if self.setup else "Start"), self.setup is None
-        if self.setup is None:
-            info.update(f"Can't start: {d['reason'] if d else error.message}")
-            text.text = ""
-            return
-        info.update(f"{agent} isn't ready for {profile} yet. Set up walks you through it.")
-        state = self.agent_states.get(agent)
-        steps = [(s["done"], s["text"]) for s in d["steps"]]
-        if state:
-            steps.insert(0, (state == "signed in", f"{agent} is installed and signed in (now: {state})"))
-        text.text = "\n".join([
-            f"What {agent} needs before it can start with {profile}", "",
-            *(f"  [{'x' if done else ' '}] {i}. {t}" for i, (done, t) in enumerate(steps, 1)), "",
-            *([*d["after"], ""] if d["after"] else []),
-            f"Why: {agent} can't load a profile for one session only, so the profile has to be in its skills folder. "
-            "Sessions you start without nak use that folder too.", "",
-            "Set up asks before each change. u in History undoes an apply."])
-
-    def set_up(self):
-        """The next undone step: switch this machine's profile, then review and apply the plan.
-        Stopping half way is fine; the checklist shows what's left."""
-        d = self.setup
-        if d["steps"][0]["done"]:
-            self.action_apply()
-            return
-
-        def switched(yes):
-            if not yes:
-                self.say("Cancelled; nothing changed.")
-                return
-            try:
-                ops.set_profile(d["profile"])
-            except CoreError as e:
-                self.fail(e)
-                return
-            self.reload()
-            self.say(f"Profile is now {d['profile']}. Next: review and apply.")
-            self.action_apply()
-        self.push_screen(ConfirmScreen(
-            f"Set up {d['agent']}, step 1 of 2: this machine's profile",
-            f"Make {d['profile']} this machine's profile.\n\nIt applies to every agent here, not only {d['agent']}: "
-            "once applied, sessions you start without nak get its skills too.\n\n"
-            "Step 2 shows the plan before any agent's folder changes.", f"Switch to {d['profile']}?"), switched)
 
     @work(thread=True, exclusive=True, group="contents")
     def load_contents(self, key: tuple):
         """The agent lists its own tools and skills; takes a few seconds, so off the UI thread."""
         try:
-            text = report.contents_text(ops.session_contents(key[0], key[1]))
+            text = report.contents_text(ops.session_contents(self.agent, key[0]))
         except CoreError as e:
             text = f"[{e.code}] {e.message}"
         self.from_worker(self._show_contents, key, text)
@@ -1196,7 +1112,6 @@ class NakApp(App):
         if key == self.contents_for:                        # another choice was made meanwhile
             self.main("#launch-contents", TextArea).text = text
 
-    @on(Select.Changed, "#launch-agent")
     @on(Select.Changed, "#launch-profile")
     def _launch_changed(self, event):
         self.check_launch()
@@ -1205,8 +1120,6 @@ class NakApp(App):
     def action_launch(self):
         d = self.check_launch()
         if d is None:
-            if self.setup:
-                self.set_up()
             return
         try:
             with self.hand_over():
@@ -1215,7 +1128,7 @@ class NakApp(App):
             self.fail(e)
             return
         self.last_launch = out
-        self.say(f"{d['agent']} exited with code {out['exit_code']}.")
+        self.say(f"{self.agent_name} exited with code {out['exit_code']}.")
         self.reload()
 
 
