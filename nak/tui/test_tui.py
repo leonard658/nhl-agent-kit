@@ -345,17 +345,49 @@ async def launch_choices(app, pilot):
     await choose(app, pilot, "claude", "other")
     assert launch_info(app) == "Skills from other: lib-skill"
     assert not app.query_one("#launch-start").disabled
-    await choose(app, pilot, "codex", "other")
-    assert app.query_one("#launch-start").disabled
-    assert "Can't start: Codex can't add skills" in launch_info(app)
     await choose(app, pilot, "codex", "default")
     assert not app.query_one("#launch-start").disabled and launch_info(app) == "Skills from default: kit-canary"
-    await choose(app, pilot, "antigravity", "other")
-    assert app.query_one("#launch-start").disabled and "Can't start" in launch_info(app)
+    await choose(app, pilot, "codex", "limited")                  # nothing nak applies would fix this
+    assert app.query_one("#launch-start").disabled
+    assert "Can't start: Codex can't limit a session's tools" in launch_info(app)
 
 
 def test_launch_tab_greys_out_what_an_agent_cant_do(world):
+    (world / "profiles" / "limited.toml").write_text('skills = ["lib-skill"]\ntools = ["read"]\n')
     launch_choices()
+
+
+@tui()
+async def set_up_codex(app, pilot, home):
+    await app.workers.wait_for_complete()
+    await choose(app, pilot, "codex", "other")
+    start = app.query_one("#launch-start")
+    shown = lambda: app.query_one("#launch-contents", TextArea).text
+    assert str(start.label) == "Set up" and not start.disabled
+    assert "[ ] 1. codex is installed and signed in (now: unknown)" in shown()
+    assert "[ ] 2. Make other this machine's profile (now default)" in shown() and "[ ] 3. Apply it" in shown()
+    start.focus()
+    await pilot.press("enter")
+    assert isinstance(app.screen, ConfirmScreen) and "every agent" in app.screen.query_one(TextArea).text
+    await pilot.press("n")                                        # says no: nothing happens
+    assert ops.load().profile == "default" and "Cancelled" in status_text(app)
+    await pilot.press("enter", "y")
+    await pilot.pause()
+    assert ops.load().profile == "other"
+    assert isinstance(app.screen, ConfirmScreen) and "+ link   lib-skill" in app.screen.query_one(TextArea).text
+    await pilot.press("n")                                        # stops half way: step 2 stays done
+    assert not linked(home, "codex", "lib-skill") and "[x] 2. Make other this machine's profile" in shown()
+    await pilot.press("enter", "y")                               # goes on from the plan
+    await pilot.pause()
+    assert linked(home, "codex", "lib-skill") and not linked(home, "codex", "kit-canary")
+    assert str(start.label) == "Start" and "codex is ready: Start." in status_text(app)
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    assert "Tools of codex with other" in shown()
+
+
+def test_launch_walks_through_what_codex_needs(world, fake_home):
+    set_up_codex(fake_home)
 
 
 @tui()
@@ -514,8 +546,8 @@ async def launch_contents(app, pilot, asked):
     assert len(asked) == n                                        # the same choice isn't asked again
     app._show_contents(("claude", "default", app.fp), "late answer")
     assert "late answer" not in contents_shown(app)               # an answer for an earlier choice is dropped
-    await choose(app, pilot, "codex", "other")                    # refused: nothing to list
-    assert contents_shown(app) == "" and ("codex", "other") not in asked
+    await choose(app, pilot, "codex", "other")                    # not ready: a checklist, codex isn't asked
+    assert "What codex needs" in contents_shown(app) and ("codex", "other") not in asked
 
 
 def test_launch_lists_what_the_session_would_have(world, no_real_contents):

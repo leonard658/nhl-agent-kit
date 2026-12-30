@@ -829,6 +829,40 @@ def session_contents(agent: str, profile: str | None = None) -> dict:
     return contents.read(now, s, Path.cwd())
 
 
+def launch_setup(agent: str, profile: str | None = None) -> dict:
+    """What stands between this agent and a session with this profile. An agent that can't
+    change its skills for one session needs the profile to be this machine's, and applied.
+    {"ready", "fixable", "reason", "steps": [{"id", "done", "text"}], "after": [...]}:
+    fixable means doing the steps in order (set_profile, then apply) makes it ready."""
+    from nak.core import session as sessmod
+    now = load()
+    if profile is not None:
+        _check_profile(now, profile)
+    profile = profile or now.profile
+    target = load(profile=profile)
+    out = {"agent": agent, "profile": profile, "ready": True, "fixable": True, "reason": None, "steps": [], "after": []}
+    try:
+        sessmod.build(now, target, agent)
+        return out
+    except CoreError as e:
+        out.update(ready=False, reason=e.message)
+    try:
+        sessmod.build(now, target, agent, as_if_applied=True)
+    except CoreError as e:                              # e.g. a tool limit the agent can't keep
+        out.update(fixable=False, reason=e.message)
+        return out
+    a = now.agents[agent]
+    current = now.profile == profile
+    skills = ", ".join(s.name for s in target.active[agent]) or "no skills"
+    out["steps"] = [
+        {"id": "profile", "done": current,
+         "text": f"Make {profile} this machine's profile" + ("" if current else f" (now {now.profile})")},
+        {"id": "apply", "done": False, "text": f"Apply it, so {a.name}'s skills folder has: {skills}"}]
+    if a.config.get("hook_trust") == "review" and any(h["agents"].get(agent) == "on" for h in hook_rows()["hooks"]):
+        out["after"].append(f"In {a.name}, open /hooks once and trust nak's hooks; it doesn't run them until you do.")
+    return out
+
+
 def _launch_file() -> Path:
     return planmod.state_dir() / "last-launch.json"
 

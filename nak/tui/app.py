@@ -254,6 +254,8 @@ class NakApp(App):
         self.hand_over = self.suspend          # tests replace it (headless can't suspend)
         self.last_launch: dict | None = None
         self.search_opens = False              # / is opening the Skills tab
+        self.agent_states: dict[str, str] = {} # agent -> installed / signed in, once checked
+        self.setup: dict | None = None         # what the chosen agent needs first (ops.launch_setup)
         self.contents_for: tuple | None = None # (agent, profile, fingerprint) the Launch list is for
         self.launch_ready = False              # the Launch choices were filled once
         self.outdated_rows: list[dict] | None = None   # None: not checked yet (it fetches upstream)
@@ -447,10 +449,13 @@ class NakApp(App):
         self.from_worker(self._fill_agents, rows)
 
     def _fill_agents(self, rows):
+        self.agent_states = {r["id"]: r["state"] for r in rows}
         t = self.main("#agents-table", DataTable)
         t.clear()
         for r in rows:
             t.add_row(r["name"], r["state"], f"{r['linked']} / {r['active']}", r["skills_folder"], key=r["id"])
+        if self.setup:
+            self.check_launch()                             # its checklist shows the sign-in state
 
     FOCUS = {"agents": "#agents-table", "skills": "#skills-table", "hooks": "#hooks-table", "mcp": "#mcp-table",
              "profiles": "#profiles-table", "roles": "#roles-table", "plugins": "#plugins-table",
@@ -763,8 +768,10 @@ class NakApp(App):
                 self.reload()
                 return
             n = len(rec.get("steps", []))
-            self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it).")
+            was = self.setup
             self.reload()
+            self.say(f"Applied: {n} step{'s' if n != 1 else ''} (nak undo, or u in History, reverts it)."
+                     + (f" {was['agent']} is ready: Start." if was and not self.setup else ""))
             self.load_agents()
         n = plan.count
         self.push_screen(ConfirmScreen(f"{n} change{'s' if n != 1 else ''} to your agents' folders",
@@ -1108,12 +1115,11 @@ class NakApp(App):
         try:
             d = ops.run(agent, profile, dry_run=True)
         except CoreError as e:
-            start.disabled = True
-            info.update(f"Can't start: {e.message}")
             self.contents_for = None
-            self.query_one("#launch-contents", TextArea).text = ""
+            self._show_setup(agent, profile, e)
             return None
-        start.disabled = False
+        self.setup = None
+        start.label, start.disabled = "Start", False
         skills = sorted(d["add"] + d["keep"])
         info.update("\n".join([f"Skills from {profile}: {', '.join(skills) or 'none'}",
                                *(f"Warning: {w}" for w in d["warnings"])]))
@@ -1123,6 +1129,59 @@ class NakApp(App):
             self.query_one("#launch-contents", TextArea).text = f"Asking {agent} what this session would have…"
             self.load_contents(key)
         return d
+
+    def _show_setup(self, agent: str, profile: str, error: CoreError):
+        """The agent can't start with this profile yet: a checklist, and Start becomes Set up."""
+        info, start = self.query_one("#launch-info", Static), self.query_one("#launch-start", Button)
+        text = self.query_one("#launch-contents", TextArea)
+        try:
+            d = ops.launch_setup(agent, profile)
+        except CoreError:                                   # a broken profile: the first error says it
+            d = None
+        self.setup = d if d and d["fixable"] else None
+        start.label, start.disabled = ("Set up" if self.setup else "Start"), self.setup is None
+        if self.setup is None:
+            info.update(f"Can't start: {d['reason'] if d else error.message}")
+            text.text = ""
+            return
+        info.update(f"{agent} isn't ready for {profile} yet. Set up walks you through it.")
+        state = self.agent_states.get(agent)
+        steps = [(s["done"], s["text"]) for s in d["steps"]]
+        if state:
+            steps.insert(0, (state == "signed in", f"{agent} is installed and signed in (now: {state})"))
+        text.text = "\n".join([
+            f"What {agent} needs before it can start with {profile}", "",
+            *(f"  [{'x' if done else ' '}] {i}. {t}" for i, (done, t) in enumerate(steps, 1)), "",
+            *([*d["after"], ""] if d["after"] else []),
+            f"Why: {agent} can't load a profile for one session only, so the profile has to be in its skills folder. "
+            "Sessions you start without nak use that folder too.", "",
+            "Set up asks before each change. u in History undoes an apply."])
+
+    def set_up(self):
+        """The next undone step: switch this machine's profile, then review and apply the plan.
+        Stopping half way is fine; the checklist shows what's left."""
+        d = self.setup
+        if d["steps"][0]["done"]:
+            self.action_apply()
+            return
+
+        def switched(yes):
+            if not yes:
+                self.say("Cancelled; nothing changed.")
+                return
+            try:
+                ops.set_profile(d["profile"])
+            except CoreError as e:
+                self.fail(e)
+                return
+            self.reload()
+            self.say(f"Profile is now {d['profile']}. Next: review and apply.")
+            self.action_apply()
+        self.push_screen(ConfirmScreen(
+            f"Set up {d['agent']}, step 1 of 2: this machine's profile",
+            f"Make {d['profile']} this machine's profile.\n\nIt applies to every agent here, not only {d['agent']}: "
+            "once applied, sessions you start without nak get its skills too.\n\n"
+            "Step 2 shows the plan before any agent's folder changes.", f"Switch to {d['profile']}?"), switched)
 
     @work(thread=True, exclusive=True, group="contents")
     def load_contents(self, key: tuple):
@@ -1146,6 +1205,8 @@ class NakApp(App):
     def action_launch(self):
         d = self.check_launch()
         if d is None:
+            if self.setup:
+                self.set_up()
             return
         try:
             with self.hand_over():

@@ -81,9 +81,10 @@ def _present(agent: Agent, repo: Path) -> tuple[set[str], set[str]]:
     return owned, other
 
 
-def build(now: State, target: State, agent_id: str) -> Session:
+def build(now: State, target: State, agent_id: str, as_if_applied: bool = False) -> Session:
     """now: the machine's current state (what's linked); target: loaded with the session's
-    profile."""
+    profile. as_if_applied: pretend the profile's skills are what's linked, so only what
+    applying can't fix is refused."""
     if agent_id not in now.agents:
         raise CoreError("unknown_agent", f"no agent '{agent_id}' in targets.toml ({', '.join(now.agents)})")
     if target.errors:
@@ -91,7 +92,7 @@ def build(now: State, target: State, agent_id: str) -> Session:
                                           + "; ".join(e.message for e in target.errors))
     agent = now.agents[agent_id]
     want = {s.name: s for s in target.active[agent_id]}
-    owned, other = _present(agent, now.repo)
+    owned, other = (set(want), set()) if as_if_applied else _present(agent, now.repo)
     s = Session(agent_id, target.profile, add=sorted(set(want) - owned - other),
                 remove=sorted(owned - set(want)), keep=sorted(owned & set(want)), flags=[])
     clash = sorted(set(want) & other)

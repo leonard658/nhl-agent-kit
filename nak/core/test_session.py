@@ -392,3 +392,34 @@ def test_last_launch_is_remembered(world, launched):
     assert ops.last_launch() == {}
     ops.run("claude", "swap")
     assert ops.last_launch() == {"agent": "claude", "profile": "swap"}
+
+
+# ---------------------------------------------------------------- launch_setup
+
+def test_setup_is_empty_when_the_session_can_start(world):
+    d = ops.launch_setup("claude", "swap")
+    assert d["ready"] and d["steps"] == []
+
+
+def test_setup_steps_make_codex_ready(world):
+    d = ops.launch_setup("codex", "swap")
+    assert not d["ready"] and d["fixable"] and [(s["id"], s["done"]) for s in d["steps"]] == [("profile", False), ("apply", False)]
+    assert "lib-skill" in d["steps"][1]["text"] and d["after"] == []
+    ops.set_profile("swap")
+    assert [s["done"] for s in ops.launch_setup("codex", "swap")["steps"]] == [True, False]
+    ops.apply(ops.make_plan()[1])
+    assert ops.launch_setup("codex", "swap")["ready"]
+
+
+def test_setup_says_when_applying_would_not_help(world, fake_repo):
+    (fake_repo / "profiles" / "limited.toml").write_text('skills = ["lib-skill"]\ntools = ["read"]\n')
+    d = ops.launch_setup("codex", "limited")
+    assert not d["fixable"] and d["steps"] == [] and "limit a session's tools" in d["reason"]
+
+
+def test_setup_mentions_trusting_hooks_in_codex(world):
+    ops.new_hook("guard", "before-shell")
+    assert ops.launch_setup("codex", "swap")["after"] == []         # off
+    ops.set_entry_enabled("hook", "guard", True)
+    assert "/hooks" in ops.launch_setup("codex", "swap")["after"][0]
+    assert ops.launch_setup("antigravity", "swap")["after"] == []

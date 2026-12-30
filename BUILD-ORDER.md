@@ -176,8 +176,9 @@ Steps (one commit each, fast tests + planted-bug checks for every code step):
 1. [x] A profile is the only skill list: `ops.set_in_profile`, `ops.apply_shown`. Tests in `nak/core/test_profile_edit.py`.
 2. [x] `nak run --contents` / `ops.session_contents` (`nak/core/contents.py`): every skill and tool the session would have, reported by the agent. Fast tests with fake agents; live with Claude Code 2.1.358 and Codex.
 3. [x] TUI opens on Launch (last agent and profile, contents on the right); one line for unapplied changes, `a` shows the plan and asks.
-4. [ ] `nak/test_live_help.py`'s control still calls `nak disable help`, which no longer exists; it needs a profile without `help`.
-5. [ ] Later, if missed: add one skill to a single launch from the Launch tab.
+4. [x] Launch walks through what an agent needs first (`ops.launch_setup`): switch the profile, apply, with a confirm each.
+5. [ ] `nak/test_live_help.py`'s control still calls `nak disable help`, which no longer exists; it needs a profile without `help`.
+6. [ ] Later, if missed: add one skill to a single launch from the Launch tab.
 
 ## Later: library content (after the framework)
 
