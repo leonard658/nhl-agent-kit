@@ -13,7 +13,7 @@ Pick the topic and read its guide before you start (`nak guide nak-author <topic
 | --- | --- |
 | A skill of their own (instructions an agent follows) | `skill` |
 | A rule that must always hold, run automatically (block a command, format after an edit, context at session start) | `hook` |
-| An MCP server in every agent | `mcp` |
+| An MCP server | `mcp` |
 
 If what they want needs its own context, tool limits or a different model, it's a role (`roles/<name>.md`, see `roles/README.md`), not a skill. Never write a skill whose only job is starting a subagent.
 
@@ -29,7 +29,7 @@ If what they want needs its own context, tool limits or a different model, it's 
 ## Rules
 
 - Never edit `vendor/` (downloaded skills): use skill-scout's `nak patch` / `nak fork` instead.
-- Never edit the agents' own folders (`~/.claude`, `~/.codex`, `~/.gemini`, `~/.agents`). nak writes those on `nak apply`.
+- Never edit the agent's own folder (`~/.claude`). nak writes it on `nak apply`.
 - Never delete a skill; `nak deprecate <skill> --reason "..."` retires it.
 - No secrets in the repo. Config holds environment variable names only.
-- Skills in `core/` must work in every agent: no agent-specific tool names or syntax.
+- Skills in `core/` don't assume a specific agent: no agent-specific tool names or syntax.

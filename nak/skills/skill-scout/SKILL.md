@@ -23,7 +23,7 @@ For each shortlisted skill, read its `SKILL.md` and every other file in its fold
 - **What it actually does**, in two lines, versus what its description claims.
 - **Overlap** with kit skills, by name.
 - **Risk**: scripts it ships, shell commands it tells the agent to run, network calls, writes outside its folder, hooks or plugin config, anything that replaces a system prompt.
-- **Fit**: does it assume one agent (a tool name only one agent has)? Note which agents it suits.
+- **Fit**: does it assume one agent (a tool name only one agent has)? Say so if that agent isn't Claude Code.
 - A recommendation: add, add and patch, fork, or skip.
 
 Let the user choose. Don't add anything they haven't picked.
@@ -31,13 +31,13 @@ Let the user choose. Don't add anything they haven't picked.
 ## 3. Add
 
 ```
-nak add <owner/repo or URL> --skill <folder path in that repo> [--ref <tag or commit>] [--agents claude,codex]
+nak add <owner/repo or URL> --skill <folder path in that repo> [--ref <tag or commit>]
 ```
 
 - Run it **without** `--yes` first. It fetches, shows every file as a diff and runs the audit, then stops for confirmation. Show the user the audit, and explain each CONFIRM finding in plain words.
 - Hidden-Unicode findings block it. Don't work around them; report them.
 - Only after the user says yes, run it again with `--yes`. It writes `vendor/<owner>/<skill>/` and `skills.lock`, then commits.
-- Use `--agents` when the skill only suits some agents. Prefer `--ref` with a tag when upstream has releases.
+- Prefer `--ref` with a tag when upstream has releases.
 - Adding doesn't turn the skill on. Ask whether to turn it on (add it to a profile, `profiles/<name>.txt`, then `nak plan`, and `nak apply` once they've seen the plan) or leave it in the library, where `help` finds it.
 
 ## 4. Adapt

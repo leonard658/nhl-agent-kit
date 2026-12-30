@@ -7,7 +7,7 @@ nak new skill <name> --description "<what it does>. Use when <situations>."
 ```
 
 - Names are lowercase with hyphens and unique across the whole kit; the command refuses a name in use.
-- A skill that only works in one agent: add `--agent claude` (or `codex`, `antigravity`). Its name needs that agent's prefix (`cc-`, `cx-`, `ag-`). Everything else goes in `core/` and must work in every agent.
+- A skill that needs something only Claude Code has (its tool names, its frontmatter): add `--agent claude`. Its name needs the prefix `cc-`. Everything else goes in `core/` and must not assume a specific agent.
 
 It writes `SKILL.md` and `tests.yaml` and prints the folder.
 
@@ -33,6 +33,6 @@ Use the user's real wording, never the skill's name. Two or three of each.
 ## Check it
 
 1. `nak audit <name>` if it has scripts or shell commands. Show the user every confirm finding.
-2. `nak test <name>` runs the prompts in each signed-in agent. It costs model calls; tell the user before running it. If a should-trigger case fails, sharpen the description, not the test.
+2. `nak test <name>` runs the prompts in Claude Code. It costs model calls; tell the user before running it. If a should-trigger case fails, sharpen the description, not the test.
 3. Decide with the user: always on (add it to a profile, `profiles/<name>.txt`; costs context in every session) or in the library, where `help` finds it on request (do nothing). Most skills belong in the library.
 4. `nak plan`, show it, then `nak apply --yes` once the user agrees.
